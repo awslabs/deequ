@@ -22,10 +22,13 @@ on:
 # Union of the reusable workflow's nested-job permissions; a caller must grant
 # these or the call fails at startup (each nested job still narrows its own set).
 permissions:
+  actions: read
+  checks: read
   contents: read
   id-token: write
   pull-requests: write
   issues: write
+  statuses: read
 
 # inputs.issue_number fallback: workflow_dispatch has no event PR/issue number.
 concurrency:
@@ -40,11 +43,11 @@ jobs:
       (github.event_name == 'workflow_dispatch') ||
       (github.actor != 'github-actions[bot]' &&
        (github.event.issue.pull_request == null || github.event_name == 'pull_request_target'))
-    uses: sudsali/shadow/.github/workflows/shadow-review.yml@ed31ed7e30ef81be82d7b8b756b626f876036d73 # v1.7
+    uses: sudsali/shadow/.github/workflows/shadow-review.yml@51501361d9e204b1c4cb7af1b00dba62f0db9f0e # v1.13
     with:
       pr_number: ${{ inputs.issue_number }}
       dry_run: ${{ inputs.dry_run && 'true' || 'false' }}
-      shadow_ref: ed31ed7e30ef81be82d7b8b756b626f876036d73 # v1.7
+      shadow_ref: 51501361d9e204b1c4cb7af1b00dba62f0db9f0e # v1.13
       aws_region: us-east-1
       prompt_sm_prefix: deequ-bot
     secrets:
@@ -53,8 +56,4 @@ jobs:
       GUARDRAIL_VERSION: ${{ secrets.GUARDRAIL_VERSION }}
       KB_S3_BUCKET: ${{ secrets.KB_S3_BUCKET }}
       KB_S3_KEY: ${{ secrets.KB_S3_KEY }}
-      BEDROCK_MODEL_ID: ${{ secrets.BEDROCK_MODEL_ID }}
-      # Repo variables (not secrets); empty falls back to engine defaults.
-      BEDROCK_REPORTER_MODEL_ID: ${{ vars.BEDROCK_REPORTER_MODEL_ID }}
-      BEDROCK_CRITIC_MODEL_ID: ${{ vars.BEDROCK_CRITIC_MODEL_ID }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
