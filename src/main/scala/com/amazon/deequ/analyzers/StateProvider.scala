@@ -164,6 +164,19 @@ case class HdfsStateProvider(
 
     val identifier = toIdentifier(analyzer)
 
+    /* Nothing has been persisted for this analyzer yet (for example on the first run), so there
+       is no state to load. Frequency based states write their num_rows file last. */
+    val stateFile = analyzer match {
+      case _ : FrequencyBasedAnalyzer | _ : Histogram | _ : HistogramBinned =>
+        s"$locationPrefix-$identifier-num_rows.bin"
+      case _ =>
+        s"$locationPrefix-$identifier.bin"
+    }
+
+    if (!fileExistsOnDfs(session, stateFile)) {
+      return None
+    }
+
     val state: Any = analyzer match {
 
       case _ : Size => NumMatches(loadLongState(identifier))
