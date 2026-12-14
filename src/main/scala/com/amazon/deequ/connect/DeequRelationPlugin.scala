@@ -59,25 +59,56 @@ class DeequRelationPlugin extends RelationPlugin {
 
     if (relation.is(classOf[DeequVerificationRelation])) {
       logger.debug("Handling verification request")
-      return Some(handleVerification(relation.unpack(classOf[DeequVerificationRelation]), planner))
+      return Some(handleVerification(unpackRequest(relation, classOf[DeequVerificationRelation]), planner))
     }
 
     if (relation.is(classOf[DeequAnalysisRelation])) {
       logger.debug("Handling analysis request")
-      return Some(handleAnalysis(relation.unpack(classOf[DeequAnalysisRelation]), planner))
+      return Some(handleAnalysis(unpackRequest(relation, classOf[DeequAnalysisRelation]), planner))
     }
 
     if (relation.is(classOf[DeequColumnProfilerRelation])) {
       logger.debug("Handling column profiler request")
-      return Some(handleColumnProfiler(relation.unpack(classOf[DeequColumnProfilerRelation]), planner))
+      return Some(handleColumnProfiler(unpackRequest(relation, classOf[DeequColumnProfilerRelation]), planner))
     }
 
     if (relation.is(classOf[DeequConstraintSuggestionRelation])) {
       logger.debug("Handling constraint suggestion request")
-      return Some(handleConstraintSuggestion(relation.unpack(classOf[DeequConstraintSuggestionRelation]), planner))
+      return Some(handleConstraintSuggestion(
+        unpackRequest(relation, classOf[DeequConstraintSuggestionRelation]), planner))
+    }
+
+    // A Deequ message this server doesn't know, e.g. from a client on a different
+    // wire-format version. Fail with a clear message instead of declining, which
+    // would surface as Spark's generic "No handler found for extension".
+    val typeName = relation.getTypeUrl.substring(relation.getTypeUrl.lastIndexOf('/') + 1)
+    if (typeName.startsWith(DeequRelationPlugin.DeequTypePrefix)) {
+      throw new IllegalArgumentException(
+        s"Unsupported Deequ request type $typeName. This Deequ jar handles " +
+          s"${DeequRelationPlugin.SupportedPackage}.*; use pydeequ and Deequ versions that " +
+          "share a wire format.")
     }
 
     None
+  }
+
+  /**
+   * Unpack a Deequ request and reject payloads this server can't fully honor:
+   * bytes that don't parse, and fields it doesn't know. proto3 would otherwise
+   * drop unknown fields silently, so a newer client's option would be ignored.
+   */
+  private[connect] def unpackRequest[T <: com.google.protobuf.Message](
+      relation: ProtobufAny,
+      clazz: Class[T]): T = {
+    val msg = try {
+      relation.unpack(clazz)
+    } catch {
+      case e: com.google.protobuf.InvalidProtocolBufferException =>
+        throw new IllegalArgumentException(
+          s"Malformed Deequ request (${clazz.getSimpleName}): ${e.getMessage}", e)
+    }
+    DeequRelationPlugin.requireNoUnknownFields(msg, clazz.getSimpleName)
+    msg
   }
 
   /**
@@ -138,8 +169,16 @@ class DeequRelationPlugin extends RelationPlugin {
       inputRelationBytes: com.google.protobuf.ByteString,
       planner: SparkConnectPlanner): DataFrame = {
 
-    // Parse the bytes as a Spark Connect Relation message
-    val relation = org.apache.spark.connect.proto.Relation.parseFrom(inputRelationBytes.toByteArray)
+    if (inputRelationBytes.isEmpty) {
+      throw new IllegalArgumentException("input_relation is required: set it to the serialized input DataFrame plan")
+    }
+    val relation = try {
+      org.apache.spark.connect.proto.Relation.parseFrom(inputRelationBytes.toByteArray)
+    } catch {
+      case e: Exception if DeequRelationPlugin.isProtobufParseError(e) =>
+        throw new IllegalArgumentException(
+          s"input_relation is not a valid serialized spark.connect.Relation: ${e.getMessage}", e)
+    }
 
     // Use the planner to transform the relation to a logical plan
     val logicalPlan = planner.transformRelation(relation)
@@ -539,5 +578,45 @@ class DeequRelationPlugin extends RelationPlugin {
       "evaluation_status",
       "evaluation_metric_value"
     )
+  }
+}
+
+object DeequRelationPlugin {
+
+  private[connect] val SupportedPackage = "com.amazon.deequ.connect.v1"
+  private[connect] val DeequTypePrefix = "com.amazon.deequ.connect."
+
+  /**
+   * Spark's Relation classes use Spark's relocated protobuf, so match the
+   * parse exception (and its subclasses) by name rather than by type.
+   */
+  private[connect] def isProtobufParseError(e: Throwable): Boolean =
+    Iterator.iterate[Class[_]](e.getClass)(_.getSuperclass)
+      .takeWhile(_ != null)
+      .exists(_.getSimpleName == "InvalidProtocolBufferException")
+
+  /**
+   * Fail if `msg`, or any message nested in it, carries fields this server's
+   * schema doesn't define. `path` names the location for the error message.
+   */
+  private[connect] def requireNoUnknownFields(msg: com.google.protobuf.Message, path: String): Unit = {
+    if (!msg.getUnknownFields.asMap.isEmpty) {
+      val fields = msg.getUnknownFields.asMap.keySet.asScala.mkString(", ")
+      throw new IllegalArgumentException(
+        s"Request field(s) $fields at $path are not supported by this Deequ version; upgrade " +
+          "the Deequ jar on the Spark Connect server to match the client")
+    }
+    msg.getAllFields.asScala.foreach { case (field, value) =>
+      if (field.getJavaType == com.google.protobuf.Descriptors.FieldDescriptor.JavaType.MESSAGE) {
+        val name = s"$path.${field.getName}"
+        value match {
+          case list: java.util.List[_] =>
+            list.asScala.zipWithIndex.foreach { case (m, i) =>
+              requireNoUnknownFields(m.asInstanceOf[com.google.protobuf.Message], s"$name[$i]")
+            }
+          case m: com.google.protobuf.Message => requireNoUnknownFields(m, name)
+        }
+      }
+    }
   }
 }
