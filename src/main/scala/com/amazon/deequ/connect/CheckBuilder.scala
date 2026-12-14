@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -27,15 +27,12 @@ import scala.collection.JavaConverters._
 import scala.util.matching.Regex
 
 /**
- * Builds Deequ Check objects from the Stage 1 protobuf shape.
+ * Builds Deequ Check objects from the protobuf `Check` message.
  *
  * Each constraint is encoded as a `oneof` arm on `Constraint`, with one arm
- * per builder method on `Check`. We pattern-match on `getBodyCase` and the
- * Scala compiler enforces exhaustiveness - the previous string-typed
- * `case _ => throw` default is unreachable.
- *
- * See ADR-0001 (oneof arms per builder method) and the schema at
- * `src/main/protobuf/deequ_connect.proto`.
+ * per builder method on `Check`. A body this server doesn't recognize is
+ * rejected with an IllegalArgumentException; the schema lives in
+ * `src/main/protobuf/verification.proto`.
  */
 object CheckBuilder {
 
@@ -100,11 +97,7 @@ object CheckBuilder {
       case IS_PRIMARY_KEY =>
         val s = c.getIsPrimaryKey
         val additional = s.getAdditionalColumnsList.asScala.toSeq
-        if (additional.isEmpty) {
-          applyFilter(check.isPrimaryKey(s.getColumn), where)
-        } else {
-          applyFilter(check.isPrimaryKey(s.getColumn, additional: _*), where)
-        }
+        applyFilter(check.isPrimaryKey(s.getColumn, hint, additional: _*), where)
 
       case HAS_DISTINCTNESS =>
         val s = c.getHasDistinctness
@@ -153,7 +146,7 @@ object CheckBuilder {
         val s = c.getHasApproxQuantile
         if (!s.hasQuantile) {
           throw new IllegalArgumentException(
-            "QuantileAssertionSpec.quantile is required (Stage 2: client must set it explicitly)")
+            "QuantileAssertionSpec.quantile is required")
         }
         applyFilter(
           check.hasApproxQuantile(s.getColumn, s.getQuantile, doubleAssertion(s.getAssertion), hint),
@@ -256,8 +249,16 @@ object CheckBuilder {
           where)
 
       case BODY_NOT_SET =>
+        if (!c.getUnknownFields.asMap.isEmpty) {
+          throw new IllegalArgumentException(
+            "Constraint type is not supported by this Deequ version; upgrade the Deequ " +
+              "jar on the Spark Connect server to match the client")
+        }
         throw new IllegalArgumentException(
           "Constraint has no body set; client must populate one of the oneof arms")
+
+      case other =>
+        throw new IllegalArgumentException(s"Unsupported constraint type: $other")
     }
   }
 
@@ -272,15 +273,10 @@ object CheckBuilder {
   }
 
   /**
-   * `x => Boolean`-style predicate for Double metrics. Stage 2: dispatch on
-   * the body oneof case (Comparison vs Range), not on a flat operator field.
+   * `x => Boolean` predicate for Double metrics, dispatched on the Predicate's
+   * `body` oneof (Comparison or Range).
    */
   private def doubleAssertion(pred: ProtoPredicate): Double => Boolean = {
-    if (pred == null) {
-      // Schema enforces a Predicate on every arm that declares one. A null
-      // here means the client violated the contract - fail loud.
-      throw new IllegalArgumentException("Predicate is missing on a constraint that requires it")
-    }
     pred.getBodyCase match {
       case ProtoPredicate.BodyCase.COMPARISON =>
         val cmp = pred.getComparison
@@ -288,25 +284,18 @@ object CheckBuilder {
       case ProtoPredicate.BodyCase.RANGE =>
         val r = pred.getRange
         (x: Double) => x >= r.getLower && x <= r.getUpper
-      case ProtoPredicate.BodyCase.BODY_NOT_SET =>
-        throw new IllegalArgumentException("Predicate has no body set")
+      case _ =>
+        throw new IllegalArgumentException("Predicate is missing or has no body set")
     }
   }
 
+  /**
+   * Long-valued metrics (hasSize) compare against the same double thresholds,
+   * so a bound like `< 10.5` keeps its meaning.
+   */
   private def longAssertion(pred: ProtoPredicate): Long => Boolean = {
-    if (pred == null) {
-      throw new IllegalArgumentException("Predicate is missing on hasSize constraint")
-    }
-    pred.getBodyCase match {
-      case ProtoPredicate.BodyCase.COMPARISON =>
-        val cmp = pred.getComparison
-        compareLong(cmp.getOp, cmp.getValue.toLong)
-      case ProtoPredicate.BodyCase.RANGE =>
-        val r = pred.getRange
-        (x: Long) => x >= r.getLower.toLong && x <= r.getUpper.toLong
-      case ProtoPredicate.BodyCase.BODY_NOT_SET =>
-        throw new IllegalArgumentException("Predicate has no body set on hasSize constraint")
-    }
+    val asDouble = doubleAssertion(pred)
+    (x: Long) => asDouble(x.toDouble)
   }
 
   private def compareDouble(
@@ -317,18 +306,6 @@ object CheckBuilder {
     case ProtoPredicate.CompareOp.COMPARE_OP_GE => (x: Double) => x >= value
     case ProtoPredicate.CompareOp.COMPARE_OP_LT => (x: Double) => x < value
     case ProtoPredicate.CompareOp.COMPARE_OP_LE => (x: Double) => x <= value
-    case other =>
-      throw new IllegalArgumentException(s"Unsupported comparison operator: $other")
-  }
-
-  private def compareLong(
-      op: ProtoPredicate.CompareOp, value: Long): Long => Boolean = op match {
-    case ProtoPredicate.CompareOp.COMPARE_OP_EQ => (x: Long) => x == value
-    case ProtoPredicate.CompareOp.COMPARE_OP_NE => (x: Long) => x != value
-    case ProtoPredicate.CompareOp.COMPARE_OP_GT => (x: Long) => x > value
-    case ProtoPredicate.CompareOp.COMPARE_OP_GE => (x: Long) => x >= value
-    case ProtoPredicate.CompareOp.COMPARE_OP_LT => (x: Long) => x < value
-    case ProtoPredicate.CompareOp.COMPARE_OP_LE => (x: Long) => x <= value
     case other =>
       throw new IllegalArgumentException(s"Unsupported comparison operator: $other")
   }

@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -13,13 +13,13 @@
  * permissions and limitations under the License.
  */
 
-// Shared types referenced by multiple Deequ Spark Connect Relations.
-// Per ADR-0006 (Stage 2: 1-1-1 file split): each surface (.proto file) owns
-// its own top-level Relation envelope; cross-file shared types live here.
+// Shared types referenced by multiple Deequ Spark Connect Relations. Each
+// surface (.proto file) owns its own top-level Relation envelope; types used
+// by more than one surface live here.
 
 syntax = "proto3";
 
-package com.amazon.deequ.connect;
+package com.amazon.deequ.connect.v1;
 
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
@@ -30,9 +30,7 @@ option java_package = "com.amazon.deequ.connect.proto";
 
 message Predicate {
   // CompareOp is closed: every operator the wire format supports is listed
-  // here. Adding a new operator is a wire-format-version bump (per AIP-126).
-  // BETWEEN was removed in Stage 2 — range checks are now their own arm
-  // (`Range`) on the `body` oneof rather than a CompareOp variant.
+  // here. Range checks use the `Range` arm of the `body` oneof.
   enum CompareOp {
     COMPARE_OP_UNSPECIFIED = 0;
     COMPARE_OP_EQ          = 1;
@@ -41,8 +39,6 @@ message Predicate {
     COMPARE_OP_GE          = 4;
     COMPARE_OP_LT          = 5;
     COMPARE_OP_LE          = 6;
-    reserved 7;
-    reserved "COMPARE_OP_BETWEEN";
   }
 
   // A binary comparison: `x <op> value`.
@@ -61,9 +57,6 @@ message Predicate {
     Comparison comparison = 10;
     Range range           = 11;
   }
-
-  reserved "operator", "op", "value", "lower_bound", "upper_bound";
-  reserved 1, 2, 3, 4;
 }
 
 // ============================================================================
@@ -81,7 +74,7 @@ message KLLParameters {
 }
 
 // ============================================================================
-// CheckLevel — Check severity (closed; per AIP-126).
+// CheckLevel — Check severity (closed).
 // ============================================================================
 
 enum CheckLevel {
@@ -91,8 +84,9 @@ enum CheckLevel {
 }
 
 // ============================================================================
-// ConstraintRuleSet — closed; 1:1 with `com.amazon.deequ.suggestions.Rules`
-// (see CONTEXT.md). Adding a rule set is a wire-format-version bump.
+// ConstraintRuleSet — closed; 1:1 with the bundles in
+// `com.amazon.deequ.suggestions.Rules` (DEFAULT, STRING, NUMERICAL, COMMON,
+// EXTENDED).
 // ============================================================================
 
 enum ConstraintRuleSet {

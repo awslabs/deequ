@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -17,7 +17,7 @@
 
 syntax = "proto3";
 
-package com.amazon.deequ.connect;
+package com.amazon.deequ.connect.v1;
 
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
@@ -27,7 +27,8 @@ import "analysis.proto";
 
 // ============================================================================
 // Spec submessages — payload bundles reused across Constraint `oneof` arms.
-// (See CONTEXT.md → "Spec submessage" and ADR-0001.)
+// Each arm of `Constraint.body` corresponds to one builder method on Deequ's
+// `Check`.
 // ============================================================================
 
 // Single column, no assertion (server applies implicit `x == 1.0`).
@@ -84,8 +85,7 @@ message PairColumnsAssertionSpec {
   Predicate assertion = 3;
 }
 
-// hasApproxQuantile — column + quantile + assertion.
-// Stage 2: quantile is required (the server no longer supplies a default).
+// hasApproxQuantile — column + quantile + assertion. `quantile` is required.
 message QuantileAssertionSpec {
   string column = 1;
   optional double quantile = 2;
@@ -178,9 +178,6 @@ message Constraint {
     // Cardinality estimation
     ColumnAssertionSpec      has_approx_count_distinct         = 44;
   }
-
-  reserved "type", "column", "columns", "assertion", "pattern",
-           "column_condition", "constraint_name", "allowed_values", "quantile";
 }
 
 // ============================================================================

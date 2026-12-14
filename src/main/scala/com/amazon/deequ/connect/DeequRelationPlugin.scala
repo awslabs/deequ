@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -154,7 +154,7 @@ class DeequRelationPlugin extends RelationPlugin {
   /**
    * Convert VerificationResult to a DataFrame with check results.
    */
-  private def verificationResultToDataFrame(
+  private[connect] def verificationResultToDataFrame(
       spark: SparkSession,
       result: VerificationResult): DataFrame = {
 
@@ -170,7 +170,9 @@ class DeequRelationPlugin extends RelationPlugin {
           constraintResult.constraint.toString,
           constraintResult.status.toString,
           constraintResult.message.getOrElse(""),
-          constraintResult.metric.map(_.value.toString).getOrElse("")
+          constraintResult.metric
+            .flatMap(_.value.toOption)
+            .collect { case d: Double => d }
         )
       }
     }.toSeq
@@ -189,7 +191,7 @@ class DeequRelationPlugin extends RelationPlugin {
   /**
    * Convert AnalyzerContext to a DataFrame with metrics.
    */
-  private def analyzerContextToDataFrame(
+  private[connect] def analyzerContextToDataFrame(
       spark: SparkSession,
       context: AnalyzerContext): DataFrame = {
 
@@ -246,20 +248,18 @@ class DeequRelationPlugin extends RelationPlugin {
       profilerRunner = profilerRunner.restrictToColumns(restrictToColumns)
     }
 
-    // Set histogram threshold (presence-checked - see ADR-0001 F1)
+    // Set histogram threshold (only when the client set it)
     if (req.hasLowCardinalityHistogramThreshold) {
       profilerRunner = profilerRunner
         .withLowCardinalityHistogramThreshold(req.getLowCardinalityHistogramThreshold)
     }
 
-    // Enable KLL profiling if requested.
-    // Stage 2: clients send concrete parameters when KLL is enabled.
+    // Enable KLL profiling if requested; clients send concrete parameters.
     if (req.getEnableKllProfiling) {
       profilerRunner = profilerRunner.withKLLProfiling()
       if (!req.hasKllParameters) {
         throw new IllegalArgumentException(
-          "enable_kll_profiling=true requires kll_parameters to be set " +
-            "(Stage 2: client must populate KLL defaults)")
+          "enable_kll_profiling=true requires kll_parameters to be set")
       }
       profilerRunner = profilerRunner.setKLLParameters(Some(toKLLParameters(req.getKllParameters)))
     }
@@ -304,21 +304,18 @@ class DeequRelationPlugin extends RelationPlugin {
       suggestionRunner = suggestionRunner.restrictToColumns(restrictToColumns)
     }
 
-    // Set histogram threshold (presence-checked - see ADR-0001 F1)
+    // Set histogram threshold (only when the client set it)
     if (req.hasLowCardinalityHistogramThreshold) {
       suggestionRunner = suggestionRunner
         .withLowCardinalityHistogramThreshold(req.getLowCardinalityHistogramThreshold)
     }
 
-    // Set KLL parameters if KLL profiling is enabled.
-    // Stage 2: clients are required to send concrete parameters when KLL is
-    // enabled (Python defaults via KLLParameters() dataclass). The previous
-    // server-side library-default fallback is removed.
+    // Set KLL parameters if KLL profiling is enabled; clients send concrete
+    // parameters (the Python client defaults them via KLLParameters()).
     if (req.getEnableKllProfiling) {
       if (!req.hasKllParameters) {
         throw new IllegalArgumentException(
-          "enable_kll_profiling=true requires kll_parameters to be set " +
-            "(Stage 2: client must populate KLL defaults)")
+          "enable_kll_profiling=true requires kll_parameters to be set")
       }
       suggestionRunner = suggestionRunner.setKLLParameters(toKLLParameters(req.getKllParameters))
     }
@@ -383,9 +380,6 @@ class DeequRelationPlugin extends RelationPlugin {
   }
 
   /**
-   * Parse data type string to DataTypeInstances.
-   */
-  /**
    * Parse a `predefined_types` value to a Deequ `DataTypeInstances`. Unknown
    * values are rejected with an actionable error rather than coerced to
    * `Unknown` - a typo like "strring" should surface as a client-side bug,
@@ -408,7 +402,7 @@ class DeequRelationPlugin extends RelationPlugin {
   /**
    * Convert ColumnProfiles to a DataFrame.
    */
-  private def columnProfilesToDataFrame(
+  private[connect] def columnProfilesToDataFrame(
       spark: SparkSession,
       profiles: ColumnProfiles): DataFrame = {
 
@@ -484,7 +478,7 @@ class DeequRelationPlugin extends RelationPlugin {
   /**
    * Convert ConstraintSuggestionResult to a DataFrame.
    */
-  private def constraintSuggestionsToDataFrame(
+  private[connect] def constraintSuggestionsToDataFrame(
       spark: SparkSession,
       result: com.amazon.deequ.suggestions.ConstraintSuggestionResult): DataFrame = {
 
@@ -529,7 +523,7 @@ class DeequRelationPlugin extends RelationPlugin {
         suggestion.currentValue,
         suggestion.description,
         suggestion.suggestingRule.toString,
-        convertScalaToPythonCode(suggestion.codeForConstraint),
+        suggestion.codeForConstraint,
         evaluationStatus,
         evaluationMetricValue
       )
@@ -545,19 +539,5 @@ class DeequRelationPlugin extends RelationPlugin {
       "evaluation_status",
       "evaluation_metric_value"
     )
-  }
-
-  /**
-   * Convert Scala-style code to Python-like syntax.
-   */
-  private def convertScalaToPythonCode(code: String): String = {
-    var result = code
-    // Unwrap Some(...)
-    result = result.replaceAll("""Some\(([^)]+)\)""", "$1")
-    // Convert Array(...) to [...]
-    result = result.replaceAll("""Array\(([^)]+)\)""", "[$1]")
-    // Convert Seq(...) to [...]
-    result = result.replaceAll("""Seq\(([^)]+)\)""", "[$1]")
-    result
   }
 }

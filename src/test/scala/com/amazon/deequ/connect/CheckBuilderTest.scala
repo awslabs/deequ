@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -166,6 +166,19 @@ class CheckBuilderTest extends AnyWordSpec with Matchers {
         .build()
 
       an[IllegalArgumentException] should be thrownBy CheckBuilder.build(check)
+    }
+
+    "reject a constraint type from a newer client with an upgrade message" in {
+      // Field 99 is not a known Constraint arm, as if sent by a newer client.
+      val fromNewerClient = ProtoConstraint.parseFrom(Array[Byte](0x98.toByte, 0x06, 0x01))
+      val check = ProtoCheck.newBuilder()
+        .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+        .setDescription("c")
+        .addConstraints(fromNewerClient)
+        .build()
+
+      val e = intercept[IllegalArgumentException](CheckBuilder.build(check))
+      e.getMessage should include("not supported by this Deequ version")
     }
 
     "build isContainedIn from an AllowedValuesSpec" in {

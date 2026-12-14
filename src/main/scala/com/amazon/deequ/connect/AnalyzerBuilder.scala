@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -23,15 +23,15 @@ import scala.collection.JavaConverters._
 import scala.util.matching.Regex
 
 /**
- * Builds Deequ Analyzer objects from the Stage 1 protobuf shape.
+ * Builds Deequ Analyzer objects from the protobuf `Analyzer` message.
  *
  * Each analyzer kind is encoded as a `oneof` arm on `Analyzer`, with one arm
- * per Deequ analyzer constructor. We pattern-match on `getBodyCase`; the
- * Scala compiler enforces exhaustiveness.
+ * per Deequ analyzer constructor. A body this server doesn't recognize is
+ * rejected with an IllegalArgumentException.
  *
- * `where` lives on the `Analyzer` parent and is ignored by analyzers whose
- * underlying Deequ constructors do not accept it (e.g. ApproxQuantile,
- * Histogram, MutualInformation). See ADR-0001.
+ * `where` lives on the `Analyzer` parent. Analyzers whose Deequ constructors
+ * don't accept a filter (ApproxQuantiles, CountDistinct) reject a non-empty
+ * `where`, so a client never gets an unfiltered metric by mistake.
  */
 object AnalyzerBuilder {
 
@@ -91,6 +91,7 @@ object AnalyzerBuilder {
         UniqueValueRatio(msg.getUniqueValueRatio.getColumnsList.asScala.toSeq, where)
 
       case COUNT_DISTINCT =>
+        requireNoWhere(where, "count_distinct")
         CountDistinct(msg.getCountDistinct.getColumnsList.asScala.toSeq)
 
       case MUTUAL_INFORMATION =>
@@ -109,9 +110,7 @@ object AnalyzerBuilder {
         ApproxQuantile(s.getColumn, quantile, relativeError, where)
 
       case APPROX_QUANTILES =>
-        // Note: ApproxQuantiles does not accept `where` in Deequ's signature
-        // (unlike ApproxQuantile). Any `where` set on the parent Analyzer
-        // message is intentionally ignored for this arm.
+        requireNoWhere(where, "approx_quantiles")
         val s = msg.getApproxQuantiles
         val quantiles =
           if (s.getQuantilesList.isEmpty) Seq(0.25, 0.5, 0.75)
@@ -139,8 +138,23 @@ object AnalyzerBuilder {
         PatternMatch(s.getColumn, new Regex(s.getPattern), where)
 
       case BODY_NOT_SET =>
+        if (!msg.getUnknownFields.asMap.isEmpty) {
+          throw new IllegalArgumentException(
+            "Analyzer type is not supported by this Deequ version; upgrade the Deequ " +
+              "jar on the Spark Connect server to match the client")
+        }
         throw new IllegalArgumentException(
           "Analyzer has no body set; client must populate one of the oneof arms")
+
+      case other =>
+        throw new IllegalArgumentException(s"Unsupported analyzer type: $other")
+    }
+  }
+
+  private def requireNoWhere(where: Option[String], analyzer: String): Unit = {
+    if (where.isDefined) {
+      throw new IllegalArgumentException(
+        s"`where` is not supported for $analyzer; Deequ computes it over the whole dataset")
     }
   }
 }

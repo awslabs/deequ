@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -25,6 +25,7 @@ import com.amazon.deequ.analyzers.{
 import com.amazon.deequ.connect.proto.{
   Analyzer => ProtoAnalyzer,
   ApproxQuantileSpec,
+  ApproxQuantilesSpec,
   ColumnAnalyzerSpec,
   ColumnsAnalyzerSpec,
   ComplianceAnalyzerSpec,
@@ -109,6 +110,31 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
       val built = AnalyzerBuilder.build(msg)
       built shouldBe a[com.amazon.deequ.analyzers.Mean]
       built.asInstanceOf[com.amazon.deequ.analyzers.Mean].column shouldBe "amount"
+    }
+
+    "reject `where` on count_distinct, which can't filter" in {
+      val msg = ProtoAnalyzer.newBuilder()
+        .setWhere("region = 'US'")
+        .setCountDistinct(ColumnsAnalyzerSpec.newBuilder().addColumns("a"))
+        .build()
+      val e = intercept[IllegalArgumentException](AnalyzerBuilder.build(msg))
+      e.getMessage should include("count_distinct")
+    }
+
+    "reject `where` on approx_quantiles, which can't filter" in {
+      val msg = ProtoAnalyzer.newBuilder()
+        .setWhere("score > 0")
+        .setApproxQuantiles(ApproxQuantilesSpec.newBuilder().setColumn("score").addQuantiles(0.5))
+        .build()
+      val e = intercept[IllegalArgumentException](AnalyzerBuilder.build(msg))
+      e.getMessage should include("approx_quantiles")
+    }
+
+    "reject an analyzer type from a newer client with an upgrade message" in {
+      // Field 99 is not a known Analyzer arm, as if sent by a newer client.
+      val fromNewerClient = ProtoAnalyzer.parseFrom(Array[Byte](0x98.toByte, 0x06, 0x01))
+      val e = intercept[IllegalArgumentException](AnalyzerBuilder.build(fromNewerClient))
+      e.getMessage should include("not supported by this Deequ version")
     }
 
     "throw when an Analyzer has no body (BODY_NOT_SET)" in {

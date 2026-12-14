@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -18,7 +18,7 @@
 
 syntax = "proto3";
 
-package com.amazon.deequ.connect;
+package com.amazon.deequ.connect.v1;
 
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
@@ -92,9 +92,8 @@ message PatternMatchSpec {
 // ============================================================================
 
 message Analyzer {
-  // Optional SQL WHERE filter. Ignored by analyzers that don't support it
-  // (today: ApproxQuantile, ApproxQuantiles, CountDistinct, Histogram,
-  // MutualInformation).
+  // Optional SQL WHERE filter. Rejected by the server for analyzers that
+  // don't support filtering (today: ApproxQuantiles, CountDistinct).
   string where = 1;
 
   oneof body {
@@ -133,9 +132,6 @@ message Analyzer {
     ComplianceAnalyzerSpec   compliance             = 31;
     PatternMatchSpec         pattern_match          = 32;
   }
-
-  reserved "type", "column", "columns", "quantile", "relative_error",
-           "pattern", "max_detail_bins", "kll_parameters";
 }
 
 // ============================================================================

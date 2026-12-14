@@ -1,5 +1,5 @@
 /**
- * Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"). You may not
  * use this file except in compliance with the License. A copy of the License
@@ -17,7 +17,7 @@
 
 syntax = "proto3";
 
-package com.amazon.deequ.connect;
+package com.amazon.deequ.connect.v1;
 
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
@@ -35,7 +35,7 @@ message DeequColumnProfilerRelation {
   bool enable_kll_profiling                          = 4;
   KLLParameters kll_parameters                       = 5;
 
-  // Open-ended: set of supported type names is not closed (deferred from
-  // architecture review Candidate 8 pending Deequ team input).
+  // Column name -> type name. Accepted values (case-insensitive): string,
+  // integer/int, long, double/float, boolean/bool.
   map<string, string> predefined_types               = 6;
 }
