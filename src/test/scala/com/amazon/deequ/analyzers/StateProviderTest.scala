@@ -221,6 +221,19 @@ class StateProviderTest extends AnyWordSpec
       assert(provider.load(Histogram("count")).isEmpty)
     }
 
+    "still reject unsupported analyzers when no state was persisted" in
+      withSparkSession { session =>
+
+      val provider = HdfsStateProvider(session, TempFileUtils.tempDir("unsupportedNoState"))
+
+      intercept[IllegalArgumentException] {
+        provider.load(ColumnCount())
+      }
+      intercept[IllegalArgumentException] {
+        provider.load(CustomSql("SELECT COUNT(*) FROM primary"))
+      }
+    }
+
     "aggregate with an empty filesystem state provider on the first run" in
       withSparkSession { session =>
 

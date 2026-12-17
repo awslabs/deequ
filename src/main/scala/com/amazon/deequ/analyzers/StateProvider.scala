@@ -164,6 +164,61 @@ case class HdfsStateProvider(
 
     val identifier = toIdentifier(analyzer)
 
+    /* Pick the loader before checking for the state file, so unsupported analyzers still throw
+       instead of looking like an analyzer without a stored state. */
+    val loadState: () => Any = analyzer match {
+
+      case _ : Size => () => NumMatches(loadLongState(identifier))
+
+      case _ : ZerosCount => () => NumMatches(loadLongState(identifier))
+
+      case _ : Completeness | _ : Compliance | _ : PatternMatch => () => loadLongLongState(identifier)
+
+      case _ : Sum => () => SumState(loadDoubleState(identifier))
+
+      case _ : Mean => () => loadDoubleLongState(identifier)
+
+      case _ : Minimum => () => MinState(loadDoubleState(identifier))
+
+      case _ : Maximum => () => MaxState(loadDoubleState(identifier))
+
+      case _ : Range => () => loadRangeState(identifier)
+
+      case _ : InterquartileRange => () => loadIQRState(identifier)
+
+      case _ : MaxLength => () => MaxState(loadDoubleState(identifier))
+
+      case _ : MinLength => () => MinState(loadDoubleState(identifier))
+
+      case _ : FrequencyBasedAnalyzer | _ : Histogram | _ : HistogramBinned =>
+        () => loadDataframeLongState(identifier)
+
+      case _ : DataType => () => DataTypeHistogram.fromBytes(loadBytes(identifier))
+
+      case _ : ApproxCountDistinct => () =>
+        DeequHyperLogLogPlusPlusUtils.wordsFromBytes(loadBytes(identifier))
+
+      case _ : Correlation => () => loadCorrelationState(identifier)
+
+      case _ : StandardDeviation => () => loadStandardDeviationState(identifier)
+
+      case _ : Variance => () => loadVarianceState(identifier)
+
+      case _ : Skewness => () => loadSkewnessState(identifier)
+
+      case _ : Kurtosis => () => loadKurtosisState(identifier)
+
+       case _: ApproxQuantile => () => {
+         val percentileDigest = ApproximatePercentile.serializer.deserialize(loadBytes(identifier))
+         ApproxQuantileState(percentileDigest)
+       }
+
+      case _: ExactQuantile => () => ExactQuantile(identifier, loadDoubleState(identifier))
+
+      case _ =>
+        throw new IllegalArgumentException(s"Unable to load state for analyzer $analyzer.")
+    }
+
     /* Nothing has been persisted for this analyzer yet (for example on the first run), so there
        is no state to load. Frequency based states write their num_rows file last. */
     val stateFile = analyzer match {
@@ -177,58 +232,7 @@ case class HdfsStateProvider(
       return None
     }
 
-    val state: Any = analyzer match {
-
-      case _ : Size => NumMatches(loadLongState(identifier))
-
-      case _ : ZerosCount => NumMatches(loadLongState(identifier))
-
-      case _ : Completeness | _ : Compliance | _ : PatternMatch => loadLongLongState(identifier)
-
-      case _ : Sum => SumState(loadDoubleState(identifier))
-
-      case _ : Mean => loadDoubleLongState(identifier)
-
-      case _ : Minimum => MinState(loadDoubleState(identifier))
-
-      case _ : Maximum => MaxState(loadDoubleState(identifier))
-
-      case _ : Range => loadRangeState(identifier)
-
-      case _ : InterquartileRange => loadIQRState(identifier)
-
-      case _ : MaxLength => MaxState(loadDoubleState(identifier))
-
-      case _ : MinLength => MinState(loadDoubleState(identifier))
-
-      case _ : FrequencyBasedAnalyzer | _ : Histogram | _ : HistogramBinned => loadDataframeLongState(identifier)
-
-      case _ : DataType => DataTypeHistogram.fromBytes(loadBytes(identifier))
-
-      case _ : ApproxCountDistinct =>
-        DeequHyperLogLogPlusPlusUtils.wordsFromBytes(loadBytes(identifier))
-
-      case _ : Correlation => loadCorrelationState(identifier)
-
-      case _ : StandardDeviation => loadStandardDeviationState(identifier)
-
-      case _ : Variance => loadVarianceState(identifier)
-
-      case _ : Skewness => loadSkewnessState(identifier)
-
-      case _ : Kurtosis => loadKurtosisState(identifier)
-
-       case _: ApproxQuantile =>
-         val percentileDigest = ApproximatePercentile.serializer.deserialize(loadBytes(identifier))
-         ApproxQuantileState(percentileDigest)
-
-      case _: ExactQuantile => ExactQuantile(identifier, loadDoubleState(identifier))
-
-      case _ =>
-        throw new IllegalArgumentException(s"Unable to load state for analyzer $analyzer.")
-    }
-
-    Option(state.asInstanceOf[S])
+    Option(loadState().asInstanceOf[S])
   }
 
   private[this] def persistLongState(state: Long, identifier: String): Unit = {
