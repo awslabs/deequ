@@ -39,6 +39,12 @@ private[deequ] object DfsUtils {
     }
   }
 
+  /* Helper function to check whether a file exists on S3 */
+  def fileExistsOnDfs(session: SparkSession, path: String): Boolean = {
+    val (fs, qualifiedPath) = asQualifiedPath(session, path)
+    fs.exists(qualifiedPath)
+  }
+
   /* Helper function to write to a binary file on S3 */
   def writeToFileOnDfs(session: SparkSession, path: String, overwrite: Boolean = false)
     (writeFunc: FSDataOutputStream => Unit): Unit = {
