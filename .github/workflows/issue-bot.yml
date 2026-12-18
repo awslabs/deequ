@@ -43,11 +43,11 @@ jobs:
       (github.event_name == 'workflow_dispatch') ||
       (github.actor != 'github-actions[bot]' &&
        (github.event.issue.pull_request == null || github.event_name == 'pull_request_target'))
-    uses: sudsali/shadow/.github/workflows/shadow-review.yml@70a1c1493b27e6bc03d4654a71d80faa93b48585 # v1.14
+    uses: sudsali/shadow/.github/workflows/shadow-review.yml@af5aa45e8fa38a9eb1f3c6e1937337cf4f6ce0b0 # v1.15
     with:
       pr_number: ${{ inputs.issue_number }}
       dry_run: ${{ inputs.dry_run && 'true' || 'false' }}
-      shadow_ref: 70a1c1493b27e6bc03d4654a71d80faa93b48585 # v1.14
+      shadow_ref: af5aa45e8fa38a9eb1f3c6e1937337cf4f6ce0b0 # v1.15
       aws_region: us-east-1
       prompt_sm_prefix: deequ-bot
     secrets:
