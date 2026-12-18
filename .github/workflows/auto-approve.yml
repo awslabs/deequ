@@ -2,7 +2,7 @@ name: Auto-Approve Clean PRs
 
 on:
   workflow_run:
-    workflows: ["Java CI with Maven", "Deequ Bot"]
+    workflows: ["Java CI with Maven", "Shadow"]
     types: [completed]
 
 permissions:
@@ -12,7 +12,9 @@ permissions:
 jobs:
   approve:
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target'
+    # Opt-in: a bot approval can satisfy branch protection's required review,
+    # so auto-approval only runs where a maintainer sets SHADOW_AUTO_APPROVE=true.
+    if: vars.SHADOW_AUTO_APPROVE == 'true' && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target')
     timeout-minutes: 2
 
     steps:
@@ -55,6 +57,21 @@ jobs:
               return;
             }
 
+            // Condition 0: never auto-approve a PR that changes the bot's own
+            // guardrails (workflows or engine config) — that lets a PR weaken
+            // the approval gate and be approved by the very gate it edits.
+            // Require a human for these.
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: prNumber, per_page: 100
+            });
+            const guarded = files.find(f =>
+              f.filename.startsWith('.github/') || f.filename === '.shadow.yml'
+            );
+            if (guarded) {
+              core.info(`PR touches guarded path ${guarded.filename} — requires human review, skipping`);
+              return;
+            }
+
             // Condition 1: CI must have passed for this SHA
             const {data: workflowRuns} = await github.rest.actions.listWorkflowRunsForRepo({
               owner, repo, head_sha: sha, status: 'completed'
@@ -72,7 +89,7 @@ jobs:
               owner, repo, pull_number: prNumber
             });
 
-            const CLEAN_MARKER = '<!-- deequ-bot:clean -->';
+            const CLEAN_MARKER = '<!-- shadow:clean -->';
 
             const latestBot = reviews
               .filter(r => r.user.login === 'github-actions[bot]')

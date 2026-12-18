@@ -6,11 +6,11 @@
 
     <groupId>com.amazon.deequ</groupId>
     <artifactId>deequ</artifactId>
-    <version>2.0.17-spark-3.5</version>
+    <version>2.1.0-spark-3.5</version>
 
     <properties>
-        <maven.compiler.source>1.8</maven.compiler.source>
-        <maven.compiler.target>1.8</maven.compiler.target>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
         <encoding>UTF-8</encoding>
 
         <scala.major.version>2.12</scala.major.version>
@@ -18,7 +18,7 @@
         <artifact.scala.version>${scala.major.version}</artifact.scala.version>
         <scala-maven-plugin.version>4.8.1</scala-maven-plugin.version>
 
-        <spark.version>3.5.7</spark.version>
+        <spark.version>3.5.8</spark.version>
 
         <!-- Must match Spark's bundled protobuf version exactly. Spark publishes
              this as `protobuf.version` in its own parent POM; Maven does not
@@ -69,6 +69,66 @@
             <id>andrey-tpt</id>
             <name>Andrey Taptunov</name>
             <url>https://github.com/andrey-tpt</url>
+        </developer>
+        <developer>
+            <id>avallabhani</id>
+            <name>Aditya Vallabhani</name>
+            <url>https://github.com/avallabhani</url>
+        </developer>
+        <developer>
+            <id>happy-coral</id>
+            <name>Andrius</name>
+            <url>https://github.com/happy-coral</url>
+        </developer>
+        <developer>
+            <id>awang923</id>
+            <name>Annie Wang</name>
+            <url>https://github.com/awang923</url>
+        </developer>
+        <developer>
+            <id>EdisonXie</id>
+            <name>EdisonXie</name>
+            <url>https://github.com/EdisonXie</url>
+        </developer>
+        <developer>
+            <id>eycho-am</id>
+            <name>Edward Cho</name>
+            <url>https://github.com/eycho-am</url>
+        </developer>
+        <developer>
+            <id>joshuazexter</id>
+            <name>Joshua Zexter</name>
+            <url>https://github.com/joshuazexter</url>
+        </developer>
+        <developer>
+            <id>kyraman</id>
+            <name>Kyra Mangasarian</name>
+            <url>https://github.com/kyraman</url>
+        </developer>
+        <developer>
+            <id>rdsharma26</id>
+            <name>Rahul Sharma</name>
+            <url>https://github.com/rdsharma26</url>
+        </developer>
+        <developer>
+            <id>SamPom100</id>
+            <name>Sam Pomerantz</name>
+            <url>https://github.com/SamPom100</url>
+        </developer>
+        <developer>
+            <id>shriyavanvari</id>
+            <name>Shriya Vanvari</name>
+            <url>https://github.com/shriyavanvari</url>
+        </developer>
+        <developer>
+            <id>sohama4</id>
+            <name>Soham Aurangabadkar</name>
+            <url>https://github.com/sohama4</url>
+        </developer>
+        <developer>
+            <id>sudsali</id>
+            <name>Sudhanshu Sali</name>
+            <url>https://github.com/sudsali</url>
         </developer>
     </developers>
 
@@ -136,7 +196,7 @@
         <dependency>
             <groupId>software.amazon.glue</groupId>
             <artifactId>dqdl</artifactId>
-            <version>1.0.0</version>
+            <version>1.0.7</version>
         </dependency>
 
         <dependency>
@@ -480,7 +540,7 @@
                         <artifactId>maven-javadoc-plugin</artifactId>
                         <version>2.9.1</version>
                         <configuration>
-                            <source>8</source>
+                            <source>11</source>
                         </configuration>
                         <executions>
                             <execution>
