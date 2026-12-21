@@ -181,6 +181,26 @@ class CheckBuilderTest extends AnyWordSpec with Matchers {
       e.getMessage should include("not supported by this Deequ version")
     }
 
+    "reject an empty column list, naming the constraint" in {
+      val cases = Seq(
+        "are_complete" -> ProtoConstraint.newBuilder().setAreComplete(ColumnsSpec.newBuilder()).build(),
+        "have_completeness" -> ProtoConstraint.newBuilder()
+          .setHaveCompleteness(ColumnsAssertionSpec.newBuilder().setAssertion(gte(1.0))).build(),
+        "has_uniqueness" -> ProtoConstraint.newBuilder()
+          .setHasUniqueness(ColumnsAssertionSpec.newBuilder().setAssertion(gte(1.0))).build(),
+        "are_unique" -> ProtoConstraint.newBuilder().setAreUnique(ColumnsSpec.newBuilder()).build())
+
+      for ((arm, constraint) <- cases) {
+        val check = ProtoCheck.newBuilder()
+          .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+          .setDescription("c")
+          .addConstraints(constraint)
+          .build()
+        val e = intercept[IllegalArgumentException](CheckBuilder.build(check))
+        e.getMessage shouldBe s"$arm needs at least one column"
+      }
+    }
+
     "build isContainedIn from an AllowedValuesSpec" in {
       val constraint = ProtoConstraint.newBuilder()
         .setIsContainedIn(

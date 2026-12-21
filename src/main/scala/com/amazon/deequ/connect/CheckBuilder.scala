@@ -69,12 +69,13 @@ object CheckBuilder {
         applyFilter(check.hasCompleteness(s.getColumn, doubleAssertion(s.getAssertion), hint), where)
 
       case ARE_COMPLETE =>
-        applyFilter(check.areComplete(c.getAreComplete.getColumnsList.asScala.toSeq, hint), where)
+        applyFilter(check.areComplete(columnsOf(c.getAreComplete.getColumnsList, "are_complete"), hint), where)
 
       case HAVE_COMPLETENESS =>
         val s = c.getHaveCompleteness
         applyFilter(
-          check.haveCompleteness(s.getColumnsList.asScala.toSeq, doubleAssertion(s.getAssertion), hint),
+          check.haveCompleteness(
+            columnsOf(s.getColumnsList, "have_completeness"), doubleAssertion(s.getAssertion), hint),
           where)
 
       // ---- Size -------------------------------------------------------------
@@ -88,11 +89,11 @@ object CheckBuilder {
       case HAS_UNIQUENESS =>
         val s = c.getHasUniqueness
         applyFilter(
-          check.hasUniqueness(s.getColumnsList.asScala.toSeq, doubleAssertion(s.getAssertion), hint),
+          check.hasUniqueness(columnsOf(s.getColumnsList, "has_uniqueness"), doubleAssertion(s.getAssertion), hint),
           where)
 
       case ARE_UNIQUE =>
-        applyFilter(check.areUnique(c.getAreUnique.getColumnsList.asScala.toSeq, hint), where)
+        applyFilter(check.areUnique(columnsOf(c.getAreUnique.getColumnsList, "are_unique"), hint), where)
 
       case IS_PRIMARY_KEY =>
         val s = c.getIsPrimaryKey
@@ -102,13 +103,14 @@ object CheckBuilder {
       case HAS_DISTINCTNESS =>
         val s = c.getHasDistinctness
         applyFilter(
-          check.hasDistinctness(s.getColumnsList.asScala.toSeq, doubleAssertion(s.getAssertion), hint),
+          check.hasDistinctness(columnsOf(s.getColumnsList, "has_distinctness"), doubleAssertion(s.getAssertion), hint),
           where)
 
       case HAS_UNIQUE_VALUE_RATIO =>
         val s = c.getHasUniqueValueRatio
         applyFilter(
-          check.hasUniqueValueRatio(s.getColumnsList.asScala.toSeq, doubleAssertion(s.getAssertion), hint),
+          check.hasUniqueValueRatio(
+            columnsOf(s.getColumnsList, "has_unique_value_ratio"), doubleAssertion(s.getAssertion), hint),
           where)
 
       // ---- Statistical ------------------------------------------------------
@@ -260,6 +262,19 @@ object CheckBuilder {
       case other =>
         throw new IllegalArgumentException(s"Unsupported constraint type: $other")
     }
+  }
+
+
+  /**
+   * Column lists from the wire. Deequ fails obscurely on an empty list for
+   * some constraints and treats it as "every column" for grouping analyzers,
+   * so reject it with an error naming the arm.
+   */
+  private def columnsOf(columns: java.util.List[String], arm: String): Seq[String] = {
+    if (columns.isEmpty) {
+      throw new IllegalArgumentException(s"$arm needs at least one column")
+    }
+    columns.asScala.toSeq
   }
 
   private def optString(s: String): Option[String] =
