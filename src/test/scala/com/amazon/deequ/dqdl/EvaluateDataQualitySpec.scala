@@ -911,6 +911,65 @@ class EvaluateDataQualitySpec extends AnyWordSpec with Matchers with SparkContex
       metrics should contain key "Column.item.LengthCompliance"
     }
 
+    "fail ColumnLength NOT_EQUALS when a row that is neither shortest nor longest has that length" in
+      withSparkSession { sparkSession =>
+      // given: lengths 1, 3, 5; the minimum and maximum lengths are both != 3
+      import sparkSession.implicits._
+      val df = Seq("a", "abc", "abcde").toDF("item")
+      val ruleset = "Rules=[ColumnLength \"item\" != 3]"
+
+      // when
+      val results = EvaluateDataQuality.process(df, ruleset)
+
+      // then
+      val row = results.collect()(0)
+      row.getAs[String]("Outcome") should be("Failed")
+      val metrics = row.getAs[Map[String, Double]]("EvaluatedMetrics")
+      metrics("Column.item.LengthCompliance") shouldBe (2.0 / 3.0) +- 0.001
+    }
+
+    "pass ColumnLength NOT_EQUALS when no row has that length" in withSparkSession { sparkSession =>
+      // given
+      import sparkSession.implicits._
+      val df = Seq("a", "abc", "abcde").toDF("item")
+      val ruleset = "Rules=[ColumnLength \"item\" != 4]"
+
+      // when
+      val results = EvaluateDataQuality.process(df, ruleset)
+
+      // then
+      val row = results.collect()(0)
+      row.getAs[String]("Outcome") should be("Passed")
+      val metrics = row.getAs[Map[String, Double]]("EvaluatedMetrics")
+      metrics("Column.item.LengthCompliance") shouldBe 1.0
+    }
+
+    "evaluate ColumnLength NOT_EQUALS the same as NOT IN with one value" in withSparkSession { sparkSession =>
+      // given
+      import sparkSession.implicits._
+      val df = Seq(Some("a"), Some("abc"), None, Some("abcde")).toDF("item")
+      val notEquals = EvaluateDataQuality.process(df, "Rules=[ColumnLength \"item\" != 3]").collect()(0)
+      val notIn = EvaluateDataQuality.process(df, "Rules=[ColumnLength \"item\" not in [3]]").collect()(0)
+
+      // then
+      notEquals.getAs[String]("Outcome") should be(notIn.getAs[String]("Outcome"))
+      notEquals.getAs[Map[String, Double]]("EvaluatedMetrics")("Column.item.LengthCompliance") shouldBe
+        notIn.getAs[Map[String, Double]]("EvaluatedMetrics")("Column.item.LengthCompliance")
+    }
+
+    "support ColumnLength NOT_EQUALS with where clause" in withSparkSession { sparkSession =>
+      // given: the only length-3 row is filtered out by the where clause
+      import sparkSession.implicits._
+      val df = Seq(("a", 1), ("abc", 2), ("abcde", 3)).toDF("item", "val1")
+      val ruleset = "Rules=[ColumnLength \"item\" != 3 where \"val1 != 2\"]"
+
+      // when
+      val results = EvaluateDataQuality.process(df, ruleset)
+
+      // then
+      results.collect()(0).getAs[String]("Outcome") should be("Passed")
+    }
+
     "support ColumnLength rule with where clause" in withSparkSession { sparkSession =>
       // given
       val df = getDfCompleteAndInCompleteColumnsAndVarLengthStrings(sparkSession)

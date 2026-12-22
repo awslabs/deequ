@@ -54,6 +54,10 @@ object ConditionUtils {
           val operand = e.replace("<", "")
           new NumberBasedCondition(expression,
             NumberBasedConditionOperator.LESS_THAN, List(convertOperand(operand)).asJava)
+        case e if e.startsWith("!=") =>
+          val operand = e.replace("!=", "")
+          new NumberBasedCondition(expression,
+            NumberBasedConditionOperator.NOT_EQUALS, List(convertOperand(operand)).asJava)
         case e if e.startsWith("=") =>
           val operand = e.replace("=", "")
           new NumberBasedCondition(expression,

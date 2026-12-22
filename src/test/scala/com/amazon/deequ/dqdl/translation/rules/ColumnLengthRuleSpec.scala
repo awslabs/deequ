@@ -174,5 +174,23 @@ class ColumnLengthRuleSpec extends AnyWordSpec with Matchers {
       check.constraints.size shouldBe 1
       check.toString should include("ComplianceConstraint")
     }
+
+    "convert NOT_EQUALS rule to a per-row compliance check" in {
+      // given
+      val parameters = Map("TargetColumn" -> "code")
+      val rule = new DQRule("ColumnLength", parameters.asJava, "!= 3".asCondition)
+      val columnLengthRule = ColumnLengthRule()
+
+      // when
+      val result = columnLengthRule.convert(rule)
+
+      // then
+      result.isRight shouldBe true
+      val (check, metrics) = result.right.get
+      check.constraints.size shouldBe 1
+      check.toString should include("ComplianceConstraint")
+      check.toString should not include "MinLengthConstraint"
+      check.toString should not include "MaxLengthConstraint"
+    }
   }
 }
