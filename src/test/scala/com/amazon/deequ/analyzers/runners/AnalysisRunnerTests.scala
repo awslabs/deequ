@@ -59,11 +59,15 @@ class AnalysisRunnerTests extends AnyWordSpec
         }
       }
 
-    "propagate an interrupt raised after the frequencies are computed" in
+    "propagate an interrupt raised while metrics are computed or states are saved" in
       withSparkSession { session =>
         val df = getDfWithNumericValues(session)
         val scanShareable = new Uniqueness(Seq("att1")) {
           override def aggregationFunctions(numRows: Long): Seq[Column] =
+            throw new InterruptedException
+        }
+        val interruptedPersister = new StatePersister {
+          override def persist[S <: State[_]](analyzer: Analyzer[S, _], state: S): Unit =
             throw new InterruptedException
         }
         val other = new MutualInformation(Seq("att1", "att2")) {
@@ -75,6 +79,8 @@ class AnalysisRunnerTests extends AnyWordSpec
           AnalysisRunner.onData(df).addAnalyzer(scanShareable).run()
         an[InterruptedException] should be thrownBy
           AnalysisRunner.onData(df).addAnalyzer(other).run()
+        an[InterruptedException] should be thrownBy
+          AnalysisRunner.run(df, Analysis(Seq(Size())), saveStatesWith = Some(interruptedPersister))
         session.sharedState.cacheManager.isEmpty shouldBe true
       }
 

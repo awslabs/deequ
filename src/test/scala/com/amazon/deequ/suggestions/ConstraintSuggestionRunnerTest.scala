@@ -226,14 +226,26 @@ class ConstraintSuggestionRunnerTest extends WordSpec with Matchers with SparkCo
       session.sharedState.cacheManager.isEmpty shouldBe true
     }
 
+    "release cached training and test data after the run" in withSparkSession { session =>
+      ConstraintSuggestionRunner()
+        .onData(getDfWithNumericValues(session))
+        .addConstraintRules(Rules.DEFAULT)
+        .useTrainTestSplitWithTestsetRatio(0.5, Some(0))
+        .cacheInputs(true)
+        .run()
+
+      session.sharedState.cacheManager.isEmpty shouldBe true
+    }
+
     "compute KLL sketches when KLL parameters are set" in withSparkSession { session =>
       val result = ConstraintSuggestionRunner()
-        .onData(getDfWithNumericValues(session))
+        .onData(getDfWithNumericValues(session).withColumnRenamed("att2", "att.2"))
         .addConstraintRules(Rules.DEFAULT)
         .setKLLParameters(KLLParameters(2, 0.64, 2))
         .run()
 
       result.columnProfiles("att1").asInstanceOf[NumericColumnProfile].kll shouldBe defined
+      result.columnProfiles("att.2").asInstanceOf[NumericColumnProfile].kll shouldBe defined
     }
 
     "suggest retain type rule with completeness information" in withSparkSession { session =>

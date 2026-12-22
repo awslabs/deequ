@@ -98,7 +98,6 @@ class ConstraintSuggestionRunner {
 
     if (cacheInputs) {
       trainingData.cache()
-      testData.foreach { _.cache() }
     }
 
     val (columnProfiles, constraintSuggestions) = try {
@@ -132,12 +131,22 @@ class ConstraintSuggestionRunner {
       constraintSuggestions
     )
 
-    val verificationResult = evaluateConstraintsIfNecessary(
-      testData,
-      printStatusUpdates,
-      constraintSuggestions,
-      fileOutputOptions
-    )
+    if (cacheInputs) {
+      testData.foreach { _.cache() }
+    }
+
+    val verificationResult = try {
+      evaluateConstraintsIfNecessary(
+        testData,
+        printStatusUpdates,
+        constraintSuggestions,
+        fileOutputOptions
+      )
+    } finally {
+      if (cacheInputs) {
+        testData.foreach { _.unpersist() }
+      }
+    }
 
     val columnsWithSuggestions = constraintSuggestions
       .map(suggestion => suggestion.columnName -> suggestion)

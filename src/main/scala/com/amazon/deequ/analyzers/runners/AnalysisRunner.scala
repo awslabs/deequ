@@ -429,6 +429,7 @@ object AnalysisRunner {
     try {
       analyzer.metricFromAggregationResult(aggregationResult, offset, aggregateWith, saveStatesTo)
     } catch {
+      case interrupted: InterruptedException => throw interrupted
       case error: Exception => analyzer.toFailureMetric(error)
     }
   }
