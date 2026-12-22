@@ -446,6 +446,7 @@ object AnalysisRunner {
     try {
       analyzer.fromAggregationResult(aggregationResult, offset, fullColumn)
     } catch {
+      case interrupted: InterruptedException => throw interrupted
       case error: Exception => analyzer.toFailureMetric(error)
     }
   }

@@ -24,7 +24,7 @@ import com.amazon.deequ.repository.ResultKey
 import com.amazon.deequ.repository.memory.InMemoryMetricsRepository
 import com.amazon.deequ.utils.{FixtureSupport, TempFileUtils}
 import org.scalatest.PrivateMethodTester
-import org.apache.spark.sql.Column
+import org.apache.spark.sql.{Column, Row}
 import org.apache.spark.sql.functions.udf
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -66,6 +66,10 @@ class AnalysisRunnerTests extends AnyWordSpec
           override def aggregationFunctions(numRows: Long): Seq[Column] =
             throw new InterruptedException
         }
+        val scanShareableResult = new Uniqueness(Seq("att1")) {
+          override def fromAggregationResult(result: Row, offset: Int, fullColumn: Option[Column])
+            : DoubleMetric = throw new InterruptedException
+        }
         val interruptedPersister = new StatePersister {
           override def persist[S <: State[_]](analyzer: Analyzer[S, _], state: S): Unit =
             throw new InterruptedException
@@ -77,6 +81,8 @@ class AnalysisRunnerTests extends AnyWordSpec
 
         an[InterruptedException] should be thrownBy
           AnalysisRunner.onData(df).addAnalyzer(scanShareable).run()
+        an[InterruptedException] should be thrownBy
+          AnalysisRunner.onData(df).addAnalyzer(scanShareableResult).run()
         an[InterruptedException] should be thrownBy
           AnalysisRunner.onData(df).addAnalyzer(other).run()
         an[InterruptedException] should be thrownBy
