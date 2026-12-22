@@ -33,6 +33,7 @@ _SIGNIFICANT_LINE_RE = re.compile(
 _IMPL_PATTERN_RE = re.compile(
     r'(CAST|COALESCE|expr\(|col\(|lit\(|sql\(|COUNT_COL|NullFieldReplacement|escapeColumn|removeEscapeColumn)'
 )
+_COMMENT_TOKEN_RE = re.compile(r'/\*|\*/')
 
 
 def read_safe(path):
@@ -63,20 +64,25 @@ def strip_license(content):
 def summarize_tier2(content):
     lines = content.split("\n")
     kept = []
-    in_doc = False
+    doc_depth = 0  # Scala comments nest, so a doc ends only after its inner /* */ close
     doc_first_line_seen = False
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith("/**"):
-            in_doc = True
+        opens_doc = not doc_depth and stripped.startswith("/**")
+        if opens_doc:
+            doc_depth = 1
             doc_first_line_seen = False
-            continue
-        if in_doc:
-            if stripped.startswith("*/"):
-                in_doc = False
+            # Drop the opening "/*" so the opener's "* text" and any close on it are read below.
+            stripped = stripped[2:]
+        if doc_depth:
+            for token in _COMMENT_TOKEN_RE.findall(stripped):
+                doc_depth += 1 if token == "/*" else -1
+                if not doc_depth:
+                    break  # text after the close is code
+            if (opens_doc and doc_depth) or stripped.startswith("*/"):
                 continue
             if not doc_first_line_seen and stripped.startswith("*") and len(stripped) > 2:
-                kept.append("  // " + stripped.lstrip("* ").rstrip())
+                kept.append("  // " + stripped.split("*/")[0].lstrip("* ").rstrip())
                 doc_first_line_seen = True
             continue
         if _SIGNIFICANT_LINE_RE.search(line) or _IMPL_PATTERN_RE.search(line):

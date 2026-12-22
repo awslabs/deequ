@@ -15,6 +15,7 @@ bot:
 
 review:
   profile: maintainer
+  depth: adaptive   # one Critic per candidate finding, up to 24
 
 models:
   investigator: us.anthropic.claude-sonnet-5-5
