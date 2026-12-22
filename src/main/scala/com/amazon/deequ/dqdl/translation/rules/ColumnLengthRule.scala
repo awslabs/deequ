@@ -125,11 +125,9 @@ case class ColumnLengthRule() extends DQDLRuleConverter {
         Right(notInComplianceCheck(operands))
 
       case NOT_BETWEEN =>
-        val notBetweenSparkSql = s"(length($transformedColForSparkSql) <= ${operands.head}) or " +
-          s"(length($transformedColForSparkSql) >= ${operands.last})"
-        val complianceCondition =
-          if (operands.contains(0.0)) s"$transformedColForSparkSql is not NULL or ($notBetweenSparkSql)"
-          else s"$transformedColForSparkSql is NULL or ($notBetweenSparkSql)"
+        // NULL counts as length 0.
+        val length = s"coalesce(length($transformedColForSparkSql), 0)"
+        val complianceCondition = s"($length <= ${operands.head}) or ($length >= ${operands.last})"
         Right(addWhereClause(rule, check.satisfies(complianceCondition, check.description, _ == 1.0,
           columns = List(transformedColForSparkSql))))
 

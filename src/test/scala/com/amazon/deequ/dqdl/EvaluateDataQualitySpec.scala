@@ -996,6 +996,52 @@ class EvaluateDataQualitySpec extends AnyWordSpec with Matchers with SparkContex
       }
     }
 
+    "treat NULL as length 0 for ColumnLength NOT BETWEEN" in withSparkSession { sparkSession =>
+      import sparkSession.implicits._
+      val datasets = Map(
+        "abc, abcdefg" -> Seq(Some("abc"), Some("abcdefg")).toDF("item"),
+        "abcdefg, NULL" -> Seq(Some("abcdefg"), None).toDF("item"),
+        "empty, abcdefg" -> Seq(Some(""), Some("abcdefg")).toDF("item"),
+        "abc, NULL" -> Seq(Some("abc"), None).toDF("item")
+      )
+      // (dataset, condition, expected outcome, expected LengthCompliance)
+      val cases = Seq(
+        ("abc, abcdefg", "not between 0 and 5", "Failed", 0.5),
+        ("abc, abcdefg", "not between 1 and 5", "Failed", 0.5),
+        ("abc, abcdefg", "not between 3 and 5", "Passed", 1.0),
+        ("abcdefg, NULL", "not between 0 and 5", "Passed", 1.0),
+        ("abcdefg, NULL", "not between 1 and 5", "Passed", 1.0),
+        ("empty, abcdefg", "not between 0 and 5", "Passed", 1.0),
+        ("abc, NULL", "not between 2 and 5", "Failed", 0.5),
+        ("abc, NULL", "not between -1 and 5", "Failed", 0.0),
+        ("abc, NULL", "not between -3 and 0", "Passed", 1.0)
+      )
+
+      cases.foreach { case (dataset, condition, expectedOutcome, expectedCompliance) =>
+        withClue(s"""[$dataset] ColumnLength "item" $condition: """) {
+          val row = EvaluateDataQuality
+            .process(datasets(dataset), s"""Rules=[ColumnLength "item" $condition]""")
+            .collect()(0)
+          row.getAs[String]("Outcome") should be(expectedOutcome)
+          row.getAs[Map[String, Double]]("EvaluatedMetrics")("Column.item.LengthCompliance") shouldBe
+            expectedCompliance +- 0.001
+        }
+      }
+    }
+
+    "support ColumnLength NOT BETWEEN with where clause" in withSparkSession { sparkSession =>
+      // given: the only row inside the range is filtered out by the where clause
+      import sparkSession.implicits._
+      val df = Seq(("abc", 1), ("abcdefg", 2)).toDF("item", "val1")
+      val ruleset = "Rules=[ColumnLength \"item\" not between 0 and 5 where \"val1 != 1\"]"
+
+      // when
+      val results = EvaluateDataQuality.process(df, ruleset)
+
+      // then
+      results.collect()(0).getAs[String]("Outcome") should be("Passed")
+    }
+
     "support ColumnLength NOT_EQUALS with where clause" in withSparkSession { sparkSession =>
       // given: the only length-3 row is filtered out by the where clause
       import sparkSession.implicits._
