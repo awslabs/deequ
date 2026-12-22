@@ -71,6 +71,20 @@ case class ColumnLengthRule() extends DQDLRuleConverter {
       }
     }
 
+    // NULL counts as length 0, the same as for IN.
+    def notInComplianceCheck(values: Seq[Double]): Check = {
+      val complianceCondition =
+        if (values.contains(0.0)) {
+          s"$transformedColForSparkSql is not NULL and " +
+            s"length($transformedColForSparkSql) not in (${values.mkString(",")})"
+        } else {
+          s"$transformedColForSparkSql is NULL or " +
+            s"length($transformedColForSparkSql) not in (${values.mkString(",")})"
+        }
+      addWhereClause(rule, check.satisfies(complianceCondition, check.description, _ == 1.0,
+        columns = List(transformedColForSparkSql)))
+    }
+
     condition.getOperator match {
       case BETWEEN =>
         Right(withMultipleConstraints(_ > operands.head, _ < operands.last))
@@ -91,7 +105,9 @@ case class ColumnLengthRule() extends DQDLRuleConverter {
         Right(withMultipleConstraints(_ == operands.head, _ == operands.head))
 
       case NOT_EQUALS =>
-        Right(withMultipleConstraints(_ != operands.head, _ != operands.head))
+        // Per-row check, same as NOT_IN with a single value. A min/max check would pass whenever
+        // the shortest and longest values differ from the operand, even if other rows match it.
+        Right(notInComplianceCheck(Seq(operands.head)))
 
       case IN =>
         val complianceCondition =
@@ -106,16 +122,7 @@ case class ColumnLengthRule() extends DQDLRuleConverter {
           columns = List(transformedColForSparkSql))))
 
       case NOT_IN =>
-        val complianceCondition =
-          if (operands.contains(0.0)) {
-            s"$transformedColForSparkSql is not NULL or " +
-              s"length($transformedColForSparkSql) not in (${operands.mkString(",")})"
-          } else {
-            s"$transformedColForSparkSql is NULL or " +
-              s"length($transformedColForSparkSql) not in (${operands.mkString(",")})"
-          }
-        Right(addWhereClause(rule, check.satisfies(complianceCondition, check.description, _ == 1.0,
-          columns = List(transformedColForSparkSql))))
+        Right(notInComplianceCheck(operands))
 
       case NOT_BETWEEN =>
         val notBetweenSparkSql = s"(length($transformedColForSparkSql) <= ${operands.head}) or " +
