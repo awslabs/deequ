@@ -117,6 +117,7 @@ trait Analyzer[S <: State[_], +M <: Metric[_]] extends Serializable {
 
       calculateMetric(state, aggregateWith, saveStatesWith)
     } catch {
+      case interrupted: InterruptedException => throw interrupted
       case error: Exception => toFailureMetric(error)
     }
   }
@@ -337,7 +338,8 @@ object Preconditions {
 
   private[this] val nestedDataTypes = Set(StructType, MapType, ArrayType)
 
-  private[this] val caseSensitive = {
+  // Read per call: the active session's setting can differ between sessions and change at runtime.
+  private[this] def caseSensitive: Boolean = {
     SparkSession.builder().getOrCreate()
     .sqlContext.getConf("spark.sql.caseSensitive").equalsIgnoreCase("true")
   }

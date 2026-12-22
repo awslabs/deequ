@@ -98,28 +98,31 @@ class ConstraintSuggestionRunner {
 
     if (cacheInputs) {
       trainingData.cache()
-      testData.foreach { _.cache() }
     }
 
-    val (columnProfiles, constraintSuggestions) = ConstraintSuggestionRunner().profileAndSuggest(
-      trainingData,
-      constraintRules,
-      restrictToColumns,
-      lowCardinalityHistogramThreshold,
-      printStatusUpdates,
-      metricsRepositoryOptions,
-      kllParameters,
-      predefinedTypes
-    )
+    val (columnProfiles, constraintSuggestions) = try {
+      val (profiles, suggestions) = ConstraintSuggestionRunner().profileAndSuggest(
+        trainingData,
+        constraintRules,
+        restrictToColumns,
+        lowCardinalityHistogramThreshold,
+        printStatusUpdates,
+        metricsRepositoryOptions,
+        kllParameters,
+        predefinedTypes
+      )
 
-    saveColumnProfilesJsonToFileSystemIfNecessary(
-      fileOutputOptions,
-      printStatusUpdates,
-      columnProfiles
-    )
+      saveColumnProfilesJsonToFileSystemIfNecessary(
+        fileOutputOptions,
+        printStatusUpdates,
+        profiles
+      )
 
-    if (cacheInputs) {
-      trainingData.unpersist()
+      (profiles, suggestions)
+    } finally {
+      if (cacheInputs) {
+        trainingData.unpersist()
+      }
     }
 
     saveConstraintSuggestionJsonToFileSystemIfNecessary(
@@ -128,12 +131,22 @@ class ConstraintSuggestionRunner {
       constraintSuggestions
     )
 
-    val verificationResult = evaluateConstraintsIfNecessary(
-      testData,
-      printStatusUpdates,
-      constraintSuggestions,
-      fileOutputOptions
-    )
+    if (cacheInputs) {
+      testData.foreach { _.cache() }
+    }
+
+    val verificationResult = try {
+      evaluateConstraintsIfNecessary(
+        testData,
+        printStatusUpdates,
+        constraintSuggestions,
+        fileOutputOptions
+      )
+    } finally {
+      if (cacheInputs) {
+        testData.foreach { _.unpersist() }
+      }
+    }
 
     val columnsWithSuggestions = constraintSuggestions
       .map(suggestion => suggestion.columnName -> suggestion)
@@ -189,6 +202,9 @@ class ConstraintSuggestionRunner {
     }
 
     columnProfilerRunner = columnProfilerRunner.setKLLParameters(kllParameters)
+    if (kllParameters.isDefined) {
+      columnProfilerRunner = columnProfilerRunner.withKLLProfiling()
+    }
 
     columnProfilerRunner =
       columnProfilerRunner.setPredefinedTypes(predefinedTypes)

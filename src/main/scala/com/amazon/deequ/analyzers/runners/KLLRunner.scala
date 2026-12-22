@@ -18,6 +18,7 @@ package com.amazon.deequ.analyzers.runners
 
 import com.amazon.deequ.analyzers.{Analyzer, KLLParameters, KLLSketch, KLLState, QuantileNonSample, State, StateLoader, StatePersister}
 import com.amazon.deequ.metrics.Metric
+import com.amazon.deequ.utilities.ColumnUtil.removeEscapeColumn
 import org.apache.spark.sql.types.{ByteType, DoubleType, FloatType, IntegerType, LongType, ShortType, StructType}
 import org.apache.spark.sql.{DataFrame, Row}
 
@@ -132,7 +133,8 @@ object KLLRunner {
         case _ => (KLLSketch.DEFAULT_SKETCH_SIZE, KLLSketch.DEFAULT_SHRINKING_FACTOR)
       }
 
-      val sketch: UntypedQuantileNonSample = schema(column).dataType match {
+      val dataType = schema(removeEscapeColumn(column)).dataType
+      val sketch: UntypedQuantileNonSample = dataType match {
         case DoubleType => new DoubleQuantileNonSample(sketchSize, shrinkingFactor)
         case FloatType => new FloatQuantileNonSample(sketchSize, shrinkingFactor)
         case ByteType => new ByteQuantileNonSample(sketchSize, shrinkingFactor)
@@ -140,7 +142,7 @@ object KLLRunner {
         case IntegerType => new IntQuantileNonSample(sketchSize, shrinkingFactor)
         case LongType => new LongQuantileNonSample(sketchSize, shrinkingFactor)
         // TODO at the moment, we will throw exceptions for Decimals
-        case _ => throw new IllegalArgumentException(s"Cannot handle ${schema(column).dataType}")
+        case _ => throw new IllegalArgumentException(s"Cannot handle $dataType")
       }
 
       column -> sketch
@@ -161,7 +163,7 @@ object KLLRunner {
 
     // Include the index to avoid a lookup per row
     val indexesAndSketches = columnsAndSketches.map { case (column, sketch) =>
-      (namesToIndexes(column), sketch )
+      (namesToIndexes(removeEscapeColumn(column)), sketch )
     }
 
     while (rows.hasNext) {

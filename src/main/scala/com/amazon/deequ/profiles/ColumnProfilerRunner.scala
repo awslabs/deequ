@@ -57,32 +57,34 @@ class ColumnProfilerRunner {
       data.cache()
     }
 
-    val columnProfiles = ColumnProfiler
-      .profile(
-        data,
-        restrictToColumns,
+    try {
+      val columnProfiles = ColumnProfiler
+        .profile(
+          data,
+          restrictToColumns,
+          printStatusUpdates,
+          lowCardinalityHistogramThreshold,
+          metricsRepositoryOptions.metricsRepository,
+          metricsRepositoryOptions.reuseExistingResultsKey,
+          metricsRepositoryOptions.failIfResultsForReusingMissing,
+          metricsRepositoryOptions.saveOrAppendResultsKey,
+          kllProfiling,
+          kllParameters,
+          predefinedTypes
+        )
+
+      saveColumnProfilesJsonToFileSystemIfNecessary(
+        fileOutputOptions,
         printStatusUpdates,
-        lowCardinalityHistogramThreshold,
-        metricsRepositoryOptions.metricsRepository,
-        metricsRepositoryOptions.reuseExistingResultsKey,
-        metricsRepositoryOptions.failIfResultsForReusingMissing,
-        metricsRepositoryOptions.saveOrAppendResultsKey,
-        kllProfiling,
-        kllParameters,
-        predefinedTypes
+        columnProfiles
       )
 
-    saveColumnProfilesJsonToFileSystemIfNecessary(
-      fileOutputOptions,
-      printStatusUpdates,
       columnProfiles
-    )
-
-    if (cacheInputs) {
-      data.unpersist()
+    } finally {
+      if (cacheInputs) {
+        data.unpersist()
+      }
     }
-
-    columnProfiles
   }
 
   private[this] def saveColumnProfilesJsonToFileSystemIfNecessary(
