@@ -18,7 +18,7 @@ package com.amazon.deequ.profiles
 
 import com.amazon.deequ.analyzers.DataTypeInstances
 import com.amazon.deequ.metrics.{BucketDistribution, Distribution}
-import com.google.gson.{Gson, GsonBuilder, JsonArray, JsonObject, JsonPrimitive}
+import com.google.gson.{GsonBuilder, JsonArray, JsonObject, JsonPrimitive}
 
 /* Profiling results for the columns which will be given to the constraint suggestion engine */
 abstract class ColumnProfile {
@@ -179,7 +179,7 @@ object ColumnProfiles {
             val store = new JsonObject()
             store.add("parameters", entry)
 
-            val gson = new Gson()
+            val gson = new GsonBuilder().serializeSpecialFloatingPointValues().create()
             val dataJson = gson.toJson(kllSketch.data)
 
             store.addProperty("data", dataJson)

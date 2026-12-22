@@ -101,25 +101,29 @@ class ConstraintSuggestionRunner {
       testData.foreach { _.cache() }
     }
 
-    val (columnProfiles, constraintSuggestions) = ConstraintSuggestionRunner().profileAndSuggest(
-      trainingData,
-      constraintRules,
-      restrictToColumns,
-      lowCardinalityHistogramThreshold,
-      printStatusUpdates,
-      metricsRepositoryOptions,
-      kllParameters,
-      predefinedTypes
-    )
+    val (columnProfiles, constraintSuggestions) = try {
+      val (profiles, suggestions) = ConstraintSuggestionRunner().profileAndSuggest(
+        trainingData,
+        constraintRules,
+        restrictToColumns,
+        lowCardinalityHistogramThreshold,
+        printStatusUpdates,
+        metricsRepositoryOptions,
+        kllParameters,
+        predefinedTypes
+      )
 
-    saveColumnProfilesJsonToFileSystemIfNecessary(
-      fileOutputOptions,
-      printStatusUpdates,
-      columnProfiles
-    )
+      saveColumnProfilesJsonToFileSystemIfNecessary(
+        fileOutputOptions,
+        printStatusUpdates,
+        profiles
+      )
 
-    if (cacheInputs) {
-      trainingData.unpersist()
+      (profiles, suggestions)
+    } finally {
+      if (cacheInputs) {
+        trainingData.unpersist()
+      }
     }
 
     saveConstraintSuggestionJsonToFileSystemIfNecessary(
@@ -189,6 +193,9 @@ class ConstraintSuggestionRunner {
     }
 
     columnProfilerRunner = columnProfilerRunner.setKLLParameters(kllParameters)
+    if (kllParameters.isDefined) {
+      columnProfilerRunner = columnProfilerRunner.withKLLProfiling()
+    }
 
     columnProfilerRunner =
       columnProfilerRunner.setPredefinedTypes(predefinedTypes)
