@@ -82,20 +82,20 @@ object AnalyzerBuilder {
 
       // ---- Multi-column analyzers -----------------------------------------
       case UNIQUENESS =>
-        Uniqueness(msg.getUniqueness.getColumnsList.asScala.toSeq, where)
+        Uniqueness(msg.getUniqueness.getColumnsList.asScala.toList, where)
 
       case DISTINCTNESS =>
-        Distinctness(msg.getDistinctness.getColumnsList.asScala.toSeq, where)
+        Distinctness(msg.getDistinctness.getColumnsList.asScala.toList, where)
 
       case UNIQUE_VALUE_RATIO =>
-        UniqueValueRatio(msg.getUniqueValueRatio.getColumnsList.asScala.toSeq, where)
+        UniqueValueRatio(msg.getUniqueValueRatio.getColumnsList.asScala.toList, where)
 
       case COUNT_DISTINCT =>
         requireNoWhere(where, "count_distinct")
-        CountDistinct(msg.getCountDistinct.getColumnsList.asScala.toSeq)
+        CountDistinct(msg.getCountDistinct.getColumnsList.asScala.toList)
 
       case MUTUAL_INFORMATION =>
-        MutualInformation(msg.getMutualInformation.getColumnsList.asScala.toSeq, where)
+        MutualInformation(msg.getMutualInformation.getColumnsList.asScala.toList, where)
 
       // ---- Pair-of-columns analyzer ---------------------------------------
       case CORRELATION =>
@@ -114,7 +114,7 @@ object AnalyzerBuilder {
         val s = msg.getApproxQuantiles
         val quantiles =
           if (s.getQuantilesList.isEmpty) Seq(0.25, 0.5, 0.75)
-          else s.getQuantilesList.asScala.map(_.toDouble).toSeq
+          else s.getQuantilesList.asScala.map(_.toDouble).toList
         val relativeError = if (s.hasRelativeError) s.getRelativeError else 0.01
         ApproxQuantiles(s.getColumn, quantiles, relativeError)
 

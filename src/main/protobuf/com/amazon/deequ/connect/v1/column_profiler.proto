@@ -22,7 +22,7 @@ package com.amazon.deequ.connect.v1;
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
 
-import "common.proto";
+import "com/amazon/deequ/connect/v1/common.proto";
 
 // ============================================================================
 // DeequColumnProfilerRelation — Spark Connect Relation extension envelope.
@@ -35,7 +35,8 @@ message DeequColumnProfilerRelation {
   bool enable_kll_profiling                          = 4;
   KLLParameters kll_parameters                       = 5;
 
-  // Column name -> type name. Accepted values (case-insensitive): string,
-  // integer/int, long, double/float, boolean/bool.
+  // Column name -> type name. Accepted values (case-insensitive): Deequ's
+  // names (String, Integral, Fractional, Boolean, Unknown) and the aliases
+  // integer/int/long, double/float and bool.
   map<string, string> predefined_types               = 6;
 }

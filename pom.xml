@@ -20,14 +20,16 @@
 
         <spark.version>3.5.8</spark.version>
 
-        <!-- Must match Spark's bundled protobuf version exactly. Spark publishes
-             this as `protobuf.version` in its own parent POM; Maven does not
-             expose properties to downstream consumers, so we mirror the value
-             manually. Verify with `mvn dependency:tree -Dincludes=com.google.protobuf:*`
-             after bumping `spark.version`. SPARK-41247 tracks the same alignment
-             on the Spark side. When supporting a new Spark major, also bump
-             this — Spark 3.5 ships protobuf-java 3.23.4; Spark 4.0+ ships 4.x. -->
+        <!-- Must match the protobuf-java that Spark shades into Spark Connect.
+             Spark sets it as `protobuf.version` in
+             spark-parent_2.12-${spark.version}.pom; Maven doesn't pass parent
+             properties to consumers, so check that file after bumping
+             `spark.version`. Spark 3.5 ships 3.23.4; Spark 4.0+ ships 4.x. -->
         <protobuf.version>3.23.4</protobuf.version>
+        <!-- protoc that generates the Java classes. Generated code must not be
+             newer than the protobuf runtime it runs on, so keep this at or
+             below protobuf.version. -->
+        <protoc.version>3.23.4</protoc.version>
     </properties>
 
     <name>deequ</name>
@@ -276,7 +278,7 @@
                 <artifactId>protobuf-maven-plugin</artifactId>
                 <version>0.6.1</version>
                 <configuration>
-                    <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}</protocArtifact>
+                    <protocArtifact>com.google.protobuf:protoc:${protoc.version}:exe:${os.detected.classifier}</protocArtifact>
                     <protoSourceRoot>${project.basedir}/src/main/protobuf</protoSourceRoot>
                 </configuration>
                 <executions>
@@ -383,6 +385,13 @@
                         <goals>
                             <goal>test-jar</goal>
                         </goals>
+                        <configuration>
+                            <!-- The Spark Connect tests use unrelocated protobuf
+                                 classes, which a Spark Connect server doesn't have. -->
+                            <excludes>
+                                <exclude>com/amazon/deequ/connect/**</exclude>
+                            </excludes>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>

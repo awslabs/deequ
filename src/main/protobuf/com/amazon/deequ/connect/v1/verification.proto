@@ -22,8 +22,7 @@ package com.amazon.deequ.connect.v1;
 option java_multiple_files = true;
 option java_package = "com.amazon.deequ.connect.proto";
 
-import "common.proto";
-import "analysis.proto";
+import "com/amazon/deequ/connect/v1/common.proto";
 
 // ============================================================================
 // Spec submessages — payload bundles reused across Constraint `oneof` arms.
@@ -99,11 +98,15 @@ message AllowedValuesSpec {
   Predicate assertion = 3;
 }
 
-// satisfies — SQL condition + name + assertion.
+// satisfies — SQL condition + name + assertion, plus the columns the
+// condition references. With `columns`, a missing column fails only this
+// constraint ("Input data does not include column ..."); without it, a bad
+// condition fails every constraint that shares the scan.
 message SatisfiesSpec {
   string column_condition = 1;
   string constraint_name  = 2;
   Predicate assertion     = 3;
+  repeated string columns = 4;
 }
 
 // ============================================================================
@@ -195,7 +198,6 @@ message Check {
 // ============================================================================
 
 message DeequVerificationRelation {
-  bytes input_relation                  = 1;
-  repeated Check checks                 = 2;
-  repeated Analyzer required_analyzers  = 3;
+  bytes input_relation  = 1;
+  repeated Check checks = 2;
 }

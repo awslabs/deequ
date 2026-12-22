@@ -39,6 +39,18 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
 
   "AnalyzerBuilder.build" should {
 
+    "render column lists the way classic Deequ does" in {
+      val msg = ProtoAnalyzer.newBuilder()
+        .setUniqueness(ColumnsAnalyzerSpec.newBuilder().addColumns("id").addColumns("cat"))
+        .build()
+      AnalyzerBuilder.build(msg).toString shouldBe "Uniqueness(List(id, cat),None,None)"
+
+      val quantiles = ProtoAnalyzer.newBuilder()
+        .setApproxQuantiles(ApproxQuantilesSpec.newBuilder().setColumn("x").addQuantiles(0.25).addQuantiles(0.5))
+        .build()
+      AnalyzerBuilder.build(quantiles).toString should include("List(0.25, 0.5)")
+    }
+
     "build Size with `where` threaded through" in {
       val msg = ProtoAnalyzer.newBuilder()
         .setWhere("active = true")
@@ -49,7 +61,7 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
       built.asInstanceOf[Size].where shouldBe Some("active = true")
     }
 
-    "build Histogram with where threaded through (regression: PR 745)" in {
+    "build Histogram with where threaded through" in {
       val msg = ProtoAnalyzer.newBuilder()
         .setWhere("region = 'US'")
         .setHistogram(
@@ -61,7 +73,7 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
       built.asInstanceOf[Histogram].maxDetailBins shouldBe 50
     }
 
-    "build MutualInformation with where threaded through (regression: PR 745)" in {
+    "build MutualInformation with where threaded through" in {
       val msg = ProtoAnalyzer.newBuilder()
         .setWhere("year = 2024")
         .setMutualInformation(
@@ -72,7 +84,7 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
       built.asInstanceOf[MutualInformation].where shouldBe Some("year = 2024")
     }
 
-    "build ApproxQuantile with where threaded through (regression: PR 745)" in {
+    "build ApproxQuantile with where threaded through" in {
       val msg = ProtoAnalyzer.newBuilder()
         .setWhere("score > 0")
         .setApproxQuantile(
@@ -86,8 +98,7 @@ class AnalyzerBuilderTest extends AnyWordSpec with Matchers {
       built.asInstanceOf[ApproxQuantile].quantile shouldBe 0.5
     }
 
-    "build Compliance with explicit columns for precondition checking " +
-      "(regression: PR 745)" in {
+    "build Compliance with explicit columns for precondition checking" in {
       val msg = ProtoAnalyzer.newBuilder()
         .setCompliance(
           ComplianceAnalyzerSpec.newBuilder()

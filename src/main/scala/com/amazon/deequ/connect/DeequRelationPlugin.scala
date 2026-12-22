@@ -15,18 +15,20 @@
 
 package com.amazon.deequ.connect
 
+import java.util.Locale
+
 import com.amazon.deequ.{VerificationResult, VerificationSuite}
-import com.amazon.deequ.analyzers.{Analyzer, DataTypeInstances}
+import com.amazon.deequ.analyzers.DataTypeInstances
 import com.amazon.deequ.connect.proto.{KLLParameters => ProtoKLLParameters}
 import com.amazon.deequ.analyzers.runners.{AnalysisRunner, AnalyzerContext}
 import com.amazon.deequ.checks.Check
 import com.amazon.deequ.connect.proto._
-import com.amazon.deequ.metrics.Metric
 import com.amazon.deequ.profiles._
-import com.amazon.deequ.suggestions.{ConstraintSuggestion, ConstraintSuggestionRunner, Rules}
-import com.google.gson.{Gson, JsonObject}
+import com.amazon.deequ.suggestions.{ConstraintSuggestionRunner, Rules}
+import com.google.gson.GsonBuilder
 import com.google.protobuf.{Any => ProtobufAny}
-import org.apache.spark.sql.{DataFrame, Row, SparkSession}
+import org.apache.spark.SparkEnv
+import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.catalyst.encoders.ExpressionEncoder
 import org.apache.spark.sql.connect.planner.SparkConnectPlanner
 import org.apache.spark.sql.connect.plugin.RelationPlugin
@@ -38,11 +40,10 @@ import scala.collection.JavaConverters._
 /**
  * Spark Connect RelationPlugin for Deequ.
  *
- * Versioning follows Spark's RelationPlugin convention: the
- * protobuf type URL of the unpacked message is the wire-version discriminator.
- * Mismatched JAR/wheel pairs naturally fall through `relation.is(classOf[X])`
- * to `Optional.empty()`, letting Spark surface a clear "no handler found"
- * error.
+ * The `Any`'s type URL identifies the request and its wire-format version
+ * (`com.amazon.deequ.connect.v1`). Extension types outside Deequ's namespace
+ * are declined so other plugins can handle them; Deequ types this jar doesn't
+ * know fail with an error saying which side to upgrade.
  *
  * Register this plugin with:
  * --conf spark.connect.extensions.relation.classes=com.amazon.deequ.connect.DeequRelationPlugin
@@ -82,6 +83,11 @@ class DeequRelationPlugin extends RelationPlugin {
     // wire-format version. Fail with a clear message instead of declining, which
     // would surface as Spark's generic "No handler found for extension".
     val typeName = relation.getTypeUrl.substring(relation.getTypeUrl.lastIndexOf('/') + 1)
+    if (typeName.startsWith(DeequRelationPlugin.SupportedPackage + ".")) {
+      throw new IllegalArgumentException(
+        s"Unsupported Deequ request type $typeName: the Deequ jar on the Spark Connect " +
+          "server is older than the client. Upgrade the server's Deequ jar.")
+    }
     if (typeName.startsWith(DeequRelationPlugin.DeequTypePrefix)) {
       throw new IllegalArgumentException(
         s"Unsupported Deequ request type $typeName. This Deequ jar handles " +
@@ -124,20 +130,13 @@ class DeequRelationPlugin extends RelationPlugin {
     val inputDf = deserializeInputRelation(req.getInputRelation, planner)
 
     // Build Check objects from protobuf messages
-    val checks = req.getChecksList.asScala.map(CheckBuilder.build).toSeq
-
-    // Build required analyzers
-    val analyzers = req.getRequiredAnalyzersList.asScala.map(AnalyzerBuilder.build).toSeq
+    val checks = req.getChecksList.asScala.map(CheckBuilder.build).toList
 
     // Run verification
-    var suite = VerificationSuite().onData(inputDf)
-    checks.foreach(check => suite = suite.addCheck(check))
-    analyzers.foreach(analyzer => suite = suite.addRequiredAnalyzer(analyzer))
+    val result = VerificationSuite().onData(inputDf).addChecks(checks).run()
 
-    val result = suite.run()
-
-    // Convert result to DataFrame
-    verificationResultToDataFrame(spark, result).queryExecution.logical
+    // Convert result to DataFrame, in request order
+    verificationResultToDataFrame(spark, result, checks).queryExecution.logical
   }
 
   /**
@@ -159,7 +158,7 @@ class DeequRelationPlugin extends RelationPlugin {
     val analysisResult = AnalysisRunner.onData(inputDf).addAnalyzers(analyzers).run()
 
     // Convert result to DataFrame
-    analyzerContextToDataFrame(spark, analysisResult).queryExecution.logical
+    analyzerContextToDataFrame(spark, analysisResult, analyzers).queryExecution.logical
   }
 
   /**
@@ -173,7 +172,13 @@ class DeequRelationPlugin extends RelationPlugin {
       throw new IllegalArgumentException("input_relation is required: set it to the serialized input DataFrame plan")
     }
     val relation = try {
-      org.apache.spark.connect.proto.Relation.parseFrom(inputRelationBytes.toByteArray)
+      // Parse with the same recursion limit Spark Connect uses for requests;
+      // parseFrom(byte[]) would cap nesting at protobuf's default of 100.
+      val in = org.sparkproject.connect.protobuf.CodedInputStream.newInstance(inputRelationBytes.toByteArray)
+      in.setRecursionLimit(SparkEnv.get.conf.getInt(DeequRelationPlugin.RecursionLimitConf, 1024))
+      val parsed = org.apache.spark.connect.proto.Relation.parseFrom(in)
+      in.checkLastTagWas(0)
+      parsed
     } catch {
       case e: Exception if DeequRelationPlugin.isProtobufParseError(e) =>
         throw new IllegalArgumentException(
@@ -187,7 +192,7 @@ class DeequRelationPlugin extends RelationPlugin {
     val spark = planner.sessionHolder.session
     val qe = spark.sessionState.executePlan(logicalPlan)
     qe.assertAnalyzed()
-    new DataFrame(spark, logicalPlan, ExpressionEncoder(qe.analyzed.schema))
+    new DataFrame(spark, qe.analyzed, ExpressionEncoder(qe.analyzed.schema))
   }
 
   /**
@@ -195,12 +200,19 @@ class DeequRelationPlugin extends RelationPlugin {
    */
   private[connect] def verificationResultToDataFrame(
       spark: SparkSession,
-      result: VerificationResult): DataFrame = {
+      result: VerificationResult,
+      checksInOrder: Seq[Check] = Seq.empty): DataFrame = {
 
     import spark.implicits._
 
-    // Get check results as rows
-    val checkResults = result.checkResults.flatMap { case (check, checkResult) =>
+    // result.checkResults is a Map, so emit rows in the order the checks were requested.
+    val ordered = if (checksInOrder.isEmpty) {
+      result.checkResults.toSeq
+    } else {
+      checksInOrder.flatMap(check => result.checkResults.get(check).map(check -> _))
+    }
+
+    val checkResults = ordered.flatMap { case (check, checkResult) =>
       checkResult.constraintResults.map { constraintResult =>
         (
           check.description,
@@ -232,7 +244,8 @@ class DeequRelationPlugin extends RelationPlugin {
    */
   private[connect] def analyzerContextToDataFrame(
       spark: SparkSession,
-      context: AnalyzerContext): DataFrame = {
+      context: AnalyzerContext,
+      analyzersInOrder: Seq[AnalyzerBuilder.DeequAnalyzer] = Seq.empty): DataFrame = {
 
     import spark.implicits._
 
@@ -241,7 +254,12 @@ class DeequRelationPlugin extends RelationPlugin {
     // (DoubleMetric.value: Try[Double]) carry their exception via the
     // `error_message` column - symmetric with the verification path's
     // `constraint_message`. value is NaN whenever an error is set.
-    val metrics = context.metricMap.toSeq.flatMap { case (analyzer, metric) =>
+    // context.metricMap is a Map, so emit rows in the order the analyzers were requested.
+    val requested = analyzersInOrder.distinct
+    val ordered = requested.flatMap(a => context.metricMap.get(a).map(a -> _)) ++
+      context.metricMap.toSeq.filterNot { case (a, _) => requested.contains(a) }
+
+    val metrics = ordered.flatMap { case (analyzer, metric) =>
       metric.flatten().map { doubleMetric =>
         val (value, errorMessage) = doubleMetric.value match {
           case scala.util.Success(v) => (v, "")
@@ -332,7 +350,7 @@ class DeequRelationPlugin extends RelationPlugin {
     // Build suggestion runner
     var suggestionRunner = ConstraintSuggestionRunner().onData(inputDf)
 
-    // Add constraint rules (typed enum - see CONTEXT.md)
+    // Add constraint rules (ConstraintRuleSet maps 1:1 to the bundles in Rules)
     req.getConstraintRulesList.asScala.foreach { rule =>
       suggestionRunner = suggestionRunner.addConstraintRules(rulesFromProto(rule))
     }
@@ -349,16 +367,6 @@ class DeequRelationPlugin extends RelationPlugin {
         .withLowCardinalityHistogramThreshold(req.getLowCardinalityHistogramThreshold)
     }
 
-    // Set KLL parameters if KLL profiling is enabled; clients send concrete
-    // parameters (the Python client defaults them via KLLParameters()).
-    if (req.getEnableKllProfiling) {
-      if (!req.hasKllParameters) {
-        throw new IllegalArgumentException(
-          "enable_kll_profiling=true requires kll_parameters to be set")
-      }
-      suggestionRunner = suggestionRunner.setKLLParameters(toKLLParameters(req.getKllParameters))
-    }
-
     // Set predefined types if provided
     val predefinedTypes = req.getPredefinedTypesMap.asScala.toMap
     if (predefinedTypes.nonEmpty) {
@@ -369,6 +377,10 @@ class DeequRelationPlugin extends RelationPlugin {
     }
 
     // Set train/test split - presence-checked so seed=0 is a legal user choice.
+    if (req.hasTestsetSplitRandomSeed && !req.hasTestsetRatio) {
+      throw new IllegalArgumentException(
+        "testset_split_random_seed requires testset_ratio: the seed only applies to the train/test split")
+    }
     if (req.hasTestsetRatio) {
       val seed = if (req.hasTestsetSplitRandomSeed) Some(req.getTestsetSplitRandomSeed) else None
       suggestionRunner = suggestionRunner.useTrainTestSplitWithTestsetRatio(req.getTestsetRatio, seed)
@@ -407,7 +419,8 @@ class DeequRelationPlugin extends RelationPlugin {
    * here means the client failed to populate concrete values.
    */
   private def toKLLParameters(p: ProtoKLLParameters): com.amazon.deequ.analyzers.KLLParameters = {
-    if (p.getSketchSize <= 0 || p.getShrinkingFactor <= 0.0 || p.getNumberOfBuckets <= 0) {
+    // `!(x > 0.0)` also rejects NaN, which `x <= 0.0` would let through.
+    if (p.getSketchSize <= 0 || !(p.getShrinkingFactor > 0.0) || p.getNumberOfBuckets <= 0) {
       throw new IllegalArgumentException(
         s"KLLParameters must have positive sketch_size, shrinking_factor, and " +
           s"number_of_buckets (got ${p.getSketchSize}, ${p.getShrinkingFactor}, " +
@@ -424,17 +437,17 @@ class DeequRelationPlugin extends RelationPlugin {
    * `Unknown` - a typo like "strring" should surface as a client-side bug,
    * not a silent profile-with-Unknown-type.
    */
-  private def parseDataType(typeName: String): DataTypeInstances.Value = {
-    typeName.toLowerCase match {
+  private[connect] def parseDataType(typeName: String): DataTypeInstances.Value = {
+    typeName.toLowerCase(Locale.ROOT) match {
       case "string" => DataTypeInstances.String
-      case "integer" | "int" => DataTypeInstances.Integral
-      case "long" => DataTypeInstances.Integral
-      case "double" | "float" => DataTypeInstances.Fractional
+      case "integral" | "integer" | "int" | "long" => DataTypeInstances.Integral
+      case "fractional" | "double" | "float" => DataTypeInstances.Fractional
       case "boolean" | "bool" => DataTypeInstances.Boolean
-      case other =>
+      case "unknown" => DataTypeInstances.Unknown
+      case _ =>
         throw new IllegalArgumentException(
-          s"Unknown predefined_types value: '$typeName'. Supported values: " +
-            "String, Integer, Int, Long, Double, Float, Boolean, Bool")
+          s"Unknown predefined_types value: '$typeName'. Supported values: String, Integral, " +
+            "Fractional, Boolean, Unknown, and the aliases Integer, Int, Long, Double, Float, Bool")
     }
   }
 
@@ -447,7 +460,8 @@ class DeequRelationPlugin extends RelationPlugin {
 
     import spark.implicits._
 
-    val gson = new Gson()
+    // KLL bucket bounds and percentiles can be NaN or +/-Infinity.
+    val gson = new GsonBuilder().serializeSpecialFloatingPointValues().create()
 
     val rows = profiles.profiles.values.map { profile =>
       val typeCounts = if (profile.typeCounts.nonEmpty) {
@@ -527,7 +541,7 @@ class DeequRelationPlugin extends RelationPlugin {
     // column name (built via groupBy in ConstraintSuggestionRunner), so its
     // iteration order is hash-based and DOES NOT match the original
     // construction order that built the verification check. Pairing by index
-    // (a previous bug) silently associated wrong evaluation results.
+    // would silently associate the wrong evaluation results.
     val allSuggestions = result.constraintSuggestions.values.flatten.toSeq
 
     // Build a Constraint-keyed lookup of evaluation results so each suggestion
@@ -586,6 +600,9 @@ object DeequRelationPlugin {
   private[connect] val SupportedPackage = "com.amazon.deequ.connect.v1"
   private[connect] val DeequTypePrefix = "com.amazon.deequ.connect."
 
+  // Read by name: SparkConf.get(ConfigEntry) is private[spark].
+  private[connect] val RecursionLimitConf = "spark.connect.grpc.marshallerRecursionLimit"
+
   /**
    * Spark's Relation classes use Spark's relocated protobuf, so match the
    * parse exception (and its subclasses) by name rather than by type.
@@ -607,6 +624,19 @@ object DeequRelationPlugin {
           "the Deequ jar on the Spark Connect server to match the client")
     }
     msg.getAllFields.asScala.foreach { case (field, value) =>
+      if (field.getJavaType == com.google.protobuf.Descriptors.FieldDescriptor.JavaType.ENUM) {
+        // proto3 keeps an unknown enum number in the field (index -1), not in the unknown fields.
+        val values = value match {
+          case list: java.util.List[_] => list.asScala.toSeq
+          case v => Seq(v)
+        }
+        values.collect { case v: com.google.protobuf.Descriptors.EnumValueDescriptor if v.getIndex < 0 => v }
+          .headOption.foreach { v =>
+            throw new IllegalArgumentException(
+              s"Request value ${v.getNumber} for $path.${field.getName} is not supported by this Deequ " +
+                "version; upgrade the Deequ jar on the Spark Connect server to match the client")
+          }
+      }
       if (field.getJavaType == com.google.protobuf.Descriptors.FieldDescriptor.JavaType.MESSAGE) {
         val name = s"$path.${field.getName}"
         value match {

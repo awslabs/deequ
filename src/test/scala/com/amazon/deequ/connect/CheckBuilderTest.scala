@@ -26,12 +26,8 @@ import com.amazon.deequ.connect.proto.{
   ColumnsSpec,
   Constraint => ProtoConstraint,
   PairColumnsAssertionSpec,
-  PatternAssertionSpec,
   Predicate => ProtoPredicate,
-  PrimaryKeySpec,
-  QuantileAssertionSpec,
-  SatisfiesSpec,
-  SizeSpec
+  SatisfiesSpec
 }
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -56,6 +52,31 @@ class CheckBuilderTest extends AnyWordSpec with Matchers {
   // ---- Tests ---------------------------------------------------------------
 
   "CheckBuilder.build" should {
+
+    "render column lists the way classic Deequ does" in {
+      val check = ProtoCheck.newBuilder()
+        .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+        .setDescription("lists")
+        .addConstraints(ProtoConstraint.newBuilder()
+          .setHasUniqueness(ColumnsAssertionSpec.newBuilder().addColumns("id").addColumns("cat")
+            .setAssertion(gte(1.0))))
+        .build()
+      CheckBuilder.build(check).toString should include("Uniqueness(List(id, cat),None,None)")
+    }
+
+    "pass satisfies' columns to Deequ" in {
+      val check = ProtoCheck.newBuilder()
+        .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+        .setDescription("satisfies")
+        .addConstraints(ProtoConstraint.newBuilder()
+          .setSatisfies(SatisfiesSpec.newBuilder()
+            .setColumnCondition("amount > 0")
+            .setConstraintName("positive")
+            .setAssertion(gte(1.0))
+            .addColumns("amount")))
+        .build()
+      CheckBuilder.build(check).toString should include("List(amount)")
+    }
 
     "map CHECK_LEVEL_ERROR / WARNING to the corresponding Deequ CheckLevel" in {
       val errorCheck = ProtoCheck.newBuilder()

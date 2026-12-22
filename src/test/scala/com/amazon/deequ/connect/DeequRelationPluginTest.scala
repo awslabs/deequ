@@ -16,6 +16,8 @@
 
 package com.amazon.deequ.connect
 
+import java.util.Locale
+
 import com.amazon.deequ.{SparkContextSpec, VerificationSuite}
 import com.amazon.deequ.analyzers.{Completeness, Size}
 import com.amazon.deequ.analyzers.runners.AnalysisRunner
@@ -26,8 +28,10 @@ import com.amazon.deequ.connect.proto.{
   Constraint => ProtoConstraint,
   Predicate => ProtoPredicate,
   PrimaryKeySpec,
+  SatisfiesSpec,
   SizeSpec
 }
+import com.amazon.deequ.analyzers.{DataTypeInstances, KLLParameters}
 import com.amazon.deequ.profiles.ColumnProfilerRunner
 import com.amazon.deequ.suggestions.{ConstraintSuggestionRunner, Rules}
 import org.apache.spark.sql.{DataFrame, SparkSession}
@@ -170,6 +174,60 @@ class DeequRelationPluginTest extends AnyWordSpec with Matchers with SparkContex
         rows.keySet shouldBe Set("name", "score")
         rows("score").getAs[Double]("mean") shouldBe 2.0
         rows("name").isNullAt(rows("name").fieldIndex("mean")) shouldBe true
+    }
+
+    "serialize non-finite KLL bounds and percentiles" in withSparkSession { session =>
+      import session.implicits._
+      val df = Seq(1.0, 2.0, Double.PositiveInfinity).toDF("score")
+      val profiles = ColumnProfilerRunner().onData(df)
+        .withKLLProfiling()
+        .setKLLParameters(Some(KLLParameters(2048, 0.64, 100)))
+        .run()
+
+      val row = plugin.columnProfilesToDataFrame(session, profiles).collect().head
+      row.getAs[String]("kll_buckets") should include("Infinity")
+      row.getAs[String]("approx_percentiles") should include("Infinity")
+    }
+  }
+
+  "parseDataType" should {
+
+    "accept Deequ's type names and the aliases, in any default locale" in {
+      val default = Locale.getDefault
+      try {
+        Locale.setDefault(new Locale("tr", "TR"))
+        Seq("String", "Integral", "Integer", "INT", "long", "Fractional", "double", "Float", "Boolean", "bool",
+          "Unknown").map(plugin.parseDataType) shouldBe Seq(
+          DataTypeInstances.String, DataTypeInstances.Integral, DataTypeInstances.Integral,
+          DataTypeInstances.Integral, DataTypeInstances.Integral, DataTypeInstances.Fractional,
+          DataTypeInstances.Fractional, DataTypeInstances.Fractional, DataTypeInstances.Boolean,
+          DataTypeInstances.Boolean, DataTypeInstances.Unknown)
+      } finally {
+        Locale.setDefault(default)
+      }
+      intercept[IllegalArgumentException](plugin.parseDataType("Decimal")).getMessage should include("Integral")
+    }
+  }
+
+  "a satisfies constraint with columns" should {
+
+    "fail alone when its condition names a missing column" in withSparkSession { session =>
+      import session.implicits._
+      val df = Seq(1.0, 2.0).toDF("amount")
+      val check = ProtoCheck.newBuilder()
+        .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+        .setDescription("c")
+        .addConstraints(hasSize(comparison(ProtoPredicate.CompareOp.COMPARE_OP_EQ, 2)))
+        .addConstraints(ProtoConstraint.newBuilder().setSatisfies(SatisfiesSpec.newBuilder()
+          .setColumnCondition("amonut > 0")
+          .setConstraintName("positive")
+          .setAssertion(comparison(ProtoPredicate.CompareOp.COMPARE_OP_EQ, 1))
+          .addColumns("amonut")))
+        .build()
+
+      val rows = runOnWire(session, df, check).collect()
+      rows.map(_.getAs[String]("constraint_status")).toSeq shouldBe Seq("Success", "Failure")
+      rows(1).getAs[String]("constraint_message") should include("amonut")
     }
   }
 

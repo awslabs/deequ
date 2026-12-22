@@ -16,98 +16,44 @@
 
 package com.amazon.deequ.connect
 
-import java.util.Base64
-
 import com.amazon.deequ.SparkContextSpec
 import com.amazon.deequ.connect.proto.{
   CheckLevel => ProtoCheckLevel,
   Check => ProtoCheck,
-  DeequVerificationRelation
+  Constraint => ProtoConstraint,
+  DeequVerificationRelation,
+  KLLParameters => ProtoKLLParameters,
+  Predicate => ProtoPredicate,
+  SizeSpec
 }
 import com.google.protobuf.{Any => ProtobufAny, ByteString}
-import org.apache.spark.connect.proto.{Range => ProtoRange, Relation}
-import org.apache.spark.sql.{DataFrame, Row, SparkSession}
-import org.apache.spark.sql.catalyst.encoders.ExpressionEncoder
-import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
-import org.apache.spark.sql.connect.planner.SparkConnectPlanner
-import org.apache.spark.sql.connect.service.SessionHolder
+import org.apache.spark.connect.proto.{Limit, Relation}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
 import scala.collection.JavaConverters._
 
-/**
- * Drives DeequRelationPlugin.transform() the way the Spark Connect server does,
- * with a real planner over a local session. Unit tests run against unrelocated
- * classes, so transform() is called on the class directly; the relocated jar is
- * covered end to end by the pydeequ integration tests.
- */
-class DeequRelationPluginTransformTest extends AnyWordSpec with Matchers with SparkContextSpec {
+class DeequRelationPluginTransformTest extends AnyWordSpec with Matchers with SparkContextSpec
+  with TransformSupport {
 
-  /**
-   * DeequVerificationRelation bytes built by pydeequ's public Check and
-   * analyzer builders over a Range(0, 10) input. The pydeequ test
-   * test_wire_golden.py asserts the same bytes, so a change on either side of
-   * the wire format fails a test in both repos.
-   */
-  private val GoldenVerificationRequest =
-    "Cgh6BggAEAoYARKBAQgBEgZnb2xkZW4aEXIPCg1SCwgBEQAAAAAAACRAGgZSBAoCaWQaJgoPbW9zdGx5" +
-    "IGNvbXBsZXRlWhMKAmlkEg1SCwgEEc3MzMzMzOw/GhwKCnVuaXF1ZSBpZHMSB2lkID49IDCSAQQKAmlk" +
-    "GhS6AREKAmlkEgtaCREAAAAAAAAiQBoKCgZpZCA+IDRSAA=="
-
-  private val plugin = new DeequRelationPlugin()
-
-  private def transform(session: SparkSession, any: ProtobufAny): Option[LogicalPlan] =
-    plugin.transform(any, new SparkConnectPlanner(SessionHolder.forTesting(session)))
-
-  private def toDf(session: SparkSession, plan: LogicalPlan): DataFrame = {
-    val schema = session.sessionState.executePlan(plan).analyzed.schema
-    new DataFrame(session, plan, ExpressionEncoder(schema))
-  }
-
-  private def rangeRelation(end: Long): ByteString =
-    ByteString.copyFrom(
-      Relation.newBuilder().setRange(ProtoRange.newBuilder().setStart(0).setEnd(end).setStep(1)).build().toByteArray)
-
-  private def goldenRequest: DeequVerificationRelation =
-    DeequVerificationRelation.parseFrom(Base64.getDecoder.decode(GoldenVerificationRequest))
-
-  private def anyWith(typeName: String, value: Array[Byte]): ProtobufAny =
-    ProtobufAny.newBuilder()
-      .setTypeUrl(s"type.googleapis.com/$typeName")
-      .setValue(ByteString.copyFrom(value))
+  private def sizeIs(n: Double): ProtoConstraint =
+    ProtoConstraint.newBuilder()
+      .setHasSize(SizeSpec.newBuilder().setAssertion(
+        ProtoPredicate.newBuilder().setComparison(
+          ProtoPredicate.Comparison.newBuilder().setOp(ProtoPredicate.CompareOp.COMPARE_OP_EQ).setValue(n))))
       .build()
 
-  "the golden verification request" should {
+  /** A one-check request asserting the size of `input`. */
+  private def sizeRequest(input: ByteString, size: Double): DeequVerificationRelation =
+    DeequVerificationRelation.newBuilder()
+      .setInputRelation(input)
+      .addChecks(ProtoCheck.newBuilder()
+        .setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR)
+        .setDescription("size")
+        .addConstraints(sizeIs(size)))
+      .build()
 
-    "decode to the checks pydeequ built" in {
-      val req = goldenRequest
-      Relation.parseFrom(req.getInputRelation.toByteArray).getRange.getEnd shouldBe 10L
-
-      req.getChecksCount shouldBe 1
-      val check = req.getChecks(0)
-      check.getLevel shouldBe ProtoCheckLevel.CHECK_LEVEL_ERROR
-      check.getDescription shouldBe "golden"
-      check.getConstraintsList.asScala.map(_.getBodyCase.name) shouldBe Seq(
-        "HAS_SIZE", "IS_COMPLETE", "HAS_COMPLETENESS", "IS_PRIMARY_KEY", "HAS_MEAN")
-      check.getConstraints(2).getHint shouldBe "mostly complete"
-      check.getConstraints(3).getHint shouldBe "unique ids"
-      check.getConstraints(3).getWhere shouldBe "id >= 0"
-      check.getConstraints(4).getHasMean.getAssertion.getRange.getUpper shouldBe 9.0
-
-      req.getRequiredAnalyzersCount shouldBe 1
-      req.getRequiredAnalyzers(0).getWhere shouldBe "id > 4"
-      req.getRequiredAnalyzers(0).hasSize shouldBe true
-    }
-
-    "run through transform() with every constraint passing" in withSparkSession { session =>
-      val plan = transform(session, ProtobufAny.pack(goldenRequest))
-      plan shouldBe defined
-      val rows = toDf(session, plan.get).collect()
-      rows.map(_.getAs[String]("constraint_status")).toSeq shouldBe Seq.fill(5)("Success")
-      rows.head.getAs[Double]("metric_value") shouldBe 10.0
-    }
-  }
+  private val VerificationType = "com.amazon.deequ.connect.v1.DeequVerificationRelation"
 
   "transform()" should {
 
@@ -119,47 +65,117 @@ class DeequRelationPluginTransformTest extends AnyWordSpec with Matchers with Sp
       for (typeName <- Seq(
         "com.amazon.deequ.connect.DeequVerificationRelation",
         "com.amazon.deequ.connect.v2.DeequVerificationRelation")) {
-        val e = intercept[IllegalArgumentException](transform(session, anyWith(typeName, goldenRequest.toByteArray)))
+        val e = intercept[IllegalArgumentException](
+          transform(session, anyWith(typeName, GoldenRequests.bytes("verification"))))
         e.getMessage should include("Unsupported Deequ request type")
         e.getMessage should include(typeName)
+        e.getMessage should include("share a wire format")
       }
+    }
+
+    "say the server is older for a v1 request type it doesn't know" in withSparkSession { session =>
+      val typeName = "com.amazon.deequ.connect.v1.DeequAnomalyDetectionRelation"
+      val e = intercept[IllegalArgumentException](transform(session, anyWith(typeName, Array.emptyByteArray)))
+      e.getMessage should include(typeName)
+      e.getMessage should include("older than the client")
     }
 
     "reject a malformed payload" in withSparkSession { session =>
       for (bytes <- Seq(Array[Byte](10, 5, 1), Array[Byte](12))) {
-        val e = intercept[IllegalArgumentException](
-          transform(session, anyWith("com.amazon.deequ.connect.v1.DeequVerificationRelation", bytes)))
+        val e = intercept[IllegalArgumentException](transform(session, anyWith(VerificationType, bytes)))
         e.getMessage should include("Malformed Deequ request")
       }
     }
 
     "require input_relation" in withSparkSession { session =>
-      val req = goldenRequest.toBuilder.clearInputRelation().build()
+      val req = GoldenRequests.verification.toBuilder.clearInputRelation().build()
       val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
       e.getMessage should include("input_relation is required")
     }
 
     "reject input_relation bytes that aren't a Relation" in withSparkSession { session =>
-      val req = goldenRequest.toBuilder.setInputRelation(ByteString.copyFrom(Array[Byte](10, 5, 1))).build()
-      val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
-      e.getMessage should include("not a valid serialized spark.connect.Relation")
+      for (bytes <- Seq(Array[Byte](10, 5, 1), rangeRelation(3).toByteArray ++ Array[Byte](12))) {
+        val req = GoldenRequests.verification.toBuilder.setInputRelation(ByteString.copyFrom(bytes)).build()
+        val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
+        e.getMessage should include("not a valid serialized spark.connect.Relation")
+      }
+    }
+
+    "accept input plans nested deeper than protobuf's default limit, as Spark Connect does" in withSparkSession {
+      session =>
+        // 60 nested Limits are 120 message levels; Relation.parseFrom(byte[]) stops at 100.
+        val nested = (1 to 60).foldLeft(Relation.parseFrom(rangeRelation(10).toByteArray)) { (input, _) =>
+          Relation.newBuilder().setLimit(Limit.newBuilder().setInput(input).setLimit(100)).build()
+        }
+        val rows = run(session, sizeRequest(ByteString.copyFrom(nested.toByteArray), 10))
+        rows.map(_.getAs[String]("constraint_status")).toSeq shouldBe Seq("Success")
     }
 
     "reject fields this version doesn't know, wherever they are nested" in withSparkSession { session =>
       // Field 50 on Check is unknown to this schema, as if sent by a newer client.
-      val checkWithUnknown = ProtoCheck.parseFrom(
-        goldenRequest.getChecks(0).toByteArray ++ Array[Byte](0x90.toByte, 0x03, 0x01))
-      val req = goldenRequest.toBuilder.setChecks(0, checkWithUnknown).build()
+      val golden = GoldenRequests.verification
+      val checkWithUnknown =
+        ProtoCheck.parseFrom(golden.getChecks(0).toByteArray ++ Array[Byte](0x90.toByte, 0x03, 0x01))
+      val req = golden.toBuilder.setChecks(0, checkWithUnknown).build()
       val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
       e.getMessage should include("not supported by this Deequ version")
       e.getMessage should include("DeequVerificationRelation.checks[0]")
     }
 
+    "reject enum values this version doesn't know, single or repeated" in withSparkSession { session =>
+      val golden = GoldenRequests.verification
+      val newLevel = golden.toBuilder.setChecks(0, golden.getChecks(0).toBuilder.setLevelValue(7)).build()
+      val newOp = sizeRequest(rangeRelation(3), 3).toBuilder
+      newOp.getChecksBuilder(0).getConstraintsBuilder(0).getHasSizeBuilder.getAssertionBuilder
+        .getComparisonBuilder.setOpValue(9)
+      val newRuleSet = GoldenRequests.constraintSuggestion.toBuilder.addConstraintRulesValue(42).build()
+
+      for ((req, value, field) <- Seq(
+        (newLevel, 7, "checks[0].level"),
+        (newOp.build(), 9, "assertion.comparison.op"),
+        (newRuleSet, 42, "constraint_rules"))) {
+        val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
+        e.getMessage should include(s"Request value $value")
+        e.getMessage should include(field)
+        e.getMessage should include("upgrade the Deequ jar")
+      }
+    }
+
     "evaluate against the input relation it was given" in withSparkSession { session =>
-      val req = goldenRequest.toBuilder.setInputRelation(rangeRelation(7)).build()
-      val rows = toDf(session, transform(session, ProtobufAny.pack(req)).get).collect()
+      val rows = run(session, sizeRequest(rangeRelation(7), 10))
       rows.head.getAs[String]("constraint_status") shouldBe "Failure"
       rows.head.getAs[Double]("metric_value") shouldBe 7.0
+    }
+
+    "return check rows in request order" in withSparkSession { session =>
+      val checks = (1 to 8).map { i =>
+        ProtoCheck.newBuilder().setLevel(ProtoCheckLevel.CHECK_LEVEL_ERROR).setDescription(s"check $i")
+          .addConstraints(sizeIs(i.toDouble)).build()
+      }
+      val req = sizeRequest(rangeRelation(3), 3).toBuilder.clearChecks()
+      checks.foreach(req.addChecks)
+      run(session, req.build()).map(_.getAs[String]("check")).toSeq shouldBe checks.map(_.getDescription)
+    }
+
+    "return analysis rows in request order" in withSparkSession { session =>
+      val req = GoldenRequests.analysis
+      val requested = req.getAnalyzersList.asScala.map(AnalyzerBuilder.build(_).toString)
+      run(session, req).map(_.getAs[String]("analyzer")).distinct.toSeq shouldBe requested
+    }
+
+    "require testset_ratio when testset_split_random_seed is set" in withSparkSession { session =>
+      val req = GoldenRequests.constraintSuggestion.toBuilder.clearTestsetRatio().build()
+      val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
+      e.getMessage should include("testset_split_random_seed requires testset_ratio")
+    }
+
+    "reject a NaN KLL shrinking factor" in withSparkSession { session =>
+      val golden = GoldenRequests.columnProfiler
+      val req = golden.toBuilder
+        .setKllParameters(ProtoKLLParameters.newBuilder(golden.getKllParameters).setShrinkingFactor(Double.NaN))
+        .build()
+      val e = intercept[IllegalArgumentException](transform(session, ProtobufAny.pack(req)))
+      e.getMessage should include("KLLParameters must have positive")
     }
   }
 }

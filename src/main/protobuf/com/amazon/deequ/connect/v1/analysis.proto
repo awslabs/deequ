@@ -52,21 +52,21 @@ message PairColumnsAnalyzerSpec {
 // ApproxQuantile (single quantile).
 message ApproxQuantileSpec {
   string column                  = 1;
-  optional double quantile       = 2;  // (0,1); server default 0.5 if unset
-  optional double relative_error = 3;  // (0,1); server default 0.01 if unset
+  optional double quantile       = 2;  // [0,1]; server default 0.5 if unset
+  optional double relative_error = 3;  // [0,1], 0 is exact; server default 0.01 if unset
 }
 
 // ApproxQuantiles (multiple quantiles).
 message ApproxQuantilesSpec {
   string column                  = 1;
-  repeated double quantiles      = 2;  // server default [0.25, 0.5, 0.75] if empty
-  optional double relative_error = 3;  // (0,1); server default 0.01 if unset
+  repeated double quantiles      = 2;  // each in [0,1]; server default [0.25, 0.5, 0.75] if empty
+  optional double relative_error = 3;  // [0,1], 0 is exact; server default 0.01 if unset
 }
 
 // Histogram.
 message HistogramSpec {
   string column = 1;
-  optional int32 max_detail_bins = 2;  // server default Histogram.MaximumAllowedDetailBins
+  optional int32 max_detail_bins = 2;  // 1..1000; server default Histogram.MaximumAllowedDetailBins
 }
 
 // Compliance analyzer: instance name + SQL predicate string + the columns

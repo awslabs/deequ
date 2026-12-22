@@ -97,7 +97,7 @@ object CheckBuilder {
 
       case IS_PRIMARY_KEY =>
         val s = c.getIsPrimaryKey
-        val additional = s.getAdditionalColumnsList.asScala.toSeq
+        val additional = s.getAdditionalColumnsList.asScala.toList
         applyFilter(check.isPrimaryKey(s.getColumn, hint, additional: _*), where)
 
       case HAS_DISTINCTNESS =>
@@ -198,7 +198,9 @@ object CheckBuilder {
         val s = c.getSatisfies
         val name = if (s.getConstraintName.isEmpty) "satisfies" else s.getConstraintName
         applyFilter(
-          check.satisfies(s.getColumnCondition, name, doubleAssertion(s.getAssertion), hint),
+          check.satisfies(
+            s.getColumnCondition, name, doubleAssertion(s.getAssertion), hint,
+            columns = s.getColumnsList.asScala.toList),
           where)
 
       // ---- Membership -------------------------------------------------------
@@ -274,7 +276,7 @@ object CheckBuilder {
     if (columns.isEmpty) {
       throw new IllegalArgumentException(s"$arm needs at least one column")
     }
-    columns.asScala.toSeq
+    columns.asScala.toList
   }
 
   private def optString(s: String): Option[String] =

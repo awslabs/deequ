@@ -24,4 +24,11 @@ jobs:
         cache: maven
     - name: Build with Maven
       run: mvn clean verify
-
+    - name: Smoke-test the shaded jar through Spark Connect
+      # Runs golden requests through the jar users get, with Spark's relocated
+      # protobuf only, so a broken relocation or too-new generated code fails.
+      run: |
+        mvn -q dependency:build-classpath -DincludeScope=test \
+          -DexcludeArtifactIds=protobuf-java -Dmdep.outputFile=target/smoke.classpath
+        jar=$(ls target/deequ_*.jar | grep -v -- -tests.jar)
+        java -cp "$jar:target/test-classes:$(cat target/smoke.classpath)" com.amazon.deequ.connect.ShadedJarSmoke

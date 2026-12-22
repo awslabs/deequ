@@ -13,9 +13,8 @@
  * permissions and limitations under the License.
  */
 
-// Shared types referenced by multiple Deequ Spark Connect Relations. Each
-// surface (.proto file) owns its own top-level Relation envelope; types used
-// by more than one surface live here.
+// Common types for the Deequ Spark Connect request messages. Each surface
+// (.proto file) owns its own top-level Relation envelope.
 
 syntax = "proto3";
 
@@ -60,11 +59,10 @@ message Predicate {
 }
 
 // ============================================================================
-// KLL Sketch parameters — used by ColumnProfilerRelation and
-// ConstraintSuggestionRelation when KLL profiling is enabled.
-// All three fields are required; clients must populate concrete values
-// (Python clients use the `KLLParameters()` dataclass defaults of
-// 2048, 0.64, 64). The server validates that all fields are positive.
+// KLL Sketch parameters — used by DeequColumnProfilerRelation when KLL
+// profiling is enabled. All three fields are required; clients send concrete
+// values (Deequ's defaults are 2048, 0.64 and 100). The server requires all
+// three to be positive.
 // ============================================================================
 
 message KLLParameters {
