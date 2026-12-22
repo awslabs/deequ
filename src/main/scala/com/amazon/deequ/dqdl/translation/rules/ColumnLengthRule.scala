@@ -71,10 +71,11 @@ case class ColumnLengthRule() extends DQDLRuleConverter {
       }
     }
 
+    // NULL counts as length 0, the same as for IN.
     def notInComplianceCheck(values: Seq[Double]): Check = {
       val complianceCondition =
         if (values.contains(0.0)) {
-          s"$transformedColForSparkSql is not NULL or " +
+          s"$transformedColForSparkSql is not NULL and " +
             s"length($transformedColForSparkSql) not in (${values.mkString(",")})"
         } else {
           s"$transformedColForSparkSql is NULL or " +

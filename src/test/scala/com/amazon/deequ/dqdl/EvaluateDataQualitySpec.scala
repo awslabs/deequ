@@ -957,6 +957,45 @@ class EvaluateDataQualitySpec extends AnyWordSpec with Matchers with SparkContex
         notIn.getAs[Map[String, Double]]("EvaluatedMetrics")("Column.item.LengthCompliance")
     }
 
+    "treat NULL as length 0 for ColumnLength IN, NOT IN and NOT_EQUALS" in withSparkSession { sparkSession =>
+      import sparkSession.implicits._
+      val datasets = Map(
+        "empty, ab, abc" -> Seq(Some(""), Some("ab"), Some("abc")).toDF("item"),
+        "ab, abc" -> Seq(Some("ab"), Some("abc")).toDF("item"),
+        "ab, NULL" -> Seq(Some("ab"), None).toDF("item")
+      )
+      // (dataset, condition, expected outcome, expected LengthCompliance)
+      val cases = Seq(
+        ("empty, ab, abc", "!= 0", "Failed", 2.0 / 3.0),
+        ("empty, ab, abc", "not in [0]", "Failed", 2.0 / 3.0),
+        ("empty, ab, abc", "not in [0, 3]", "Failed", 1.0 / 3.0),
+        ("empty, ab, abc", "not in [3]", "Failed", 2.0 / 3.0),
+        ("empty, ab, abc", "in [0, 2]", "Failed", 2.0 / 3.0),
+        ("ab, abc", "!= 0", "Passed", 1.0),
+        ("ab, abc", "not in [0]", "Passed", 1.0),
+        ("ab, abc", "not in [0, 3]", "Failed", 0.5),
+        ("ab, abc", "not in [3]", "Failed", 0.5),
+        ("ab, abc", "in [0, 2]", "Failed", 0.5),
+        ("ab, NULL", "!= 0", "Failed", 0.5),
+        ("ab, NULL", "not in [0]", "Failed", 0.5),
+        ("ab, NULL", "not in [0, 3]", "Failed", 0.5),
+        ("ab, NULL", "not in [3]", "Passed", 1.0),
+        ("ab, NULL", "in [0, 2]", "Passed", 1.0),
+        ("ab, NULL", "in [2]", "Failed", 0.5)
+      )
+
+      cases.foreach { case (dataset, condition, expectedOutcome, expectedCompliance) =>
+        withClue(s"""[$dataset] ColumnLength "item" $condition: """) {
+          val row = EvaluateDataQuality
+            .process(datasets(dataset), s"""Rules=[ColumnLength "item" $condition]""")
+            .collect()(0)
+          row.getAs[String]("Outcome") should be(expectedOutcome)
+          row.getAs[Map[String, Double]]("EvaluatedMetrics")("Column.item.LengthCompliance") shouldBe
+            expectedCompliance +- 0.001
+        }
+      }
+    }
+
     "support ColumnLength NOT_EQUALS with where clause" in withSparkSession { sparkSession =>
       // given: the only length-3 row is filtered out by the where clause
       import sparkSession.implicits._
