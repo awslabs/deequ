@@ -10,3 +10,4 @@ target/
 *.log
 .attach_pid*
 dependency-reduced-pom.xml
+__pycache__/
