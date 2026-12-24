@@ -19,6 +19,10 @@ class SummarizeTier2Test(unittest.TestCase):
         self.assertIn("  // Wraps the result", out)
         self.assertIn("private def metricFrom(", out)
 
+    def test_multi_line_doc_keeps_text_on_its_opening_line(self):
+        out = summarize_tier2("  /** Sums up 2 columns and then divides.\n    * The columns are numeric.\n    */\n  def run(): Unit\n")
+        self.assertEqual(out, "  // Sums up 2 columns and then divides.\n  def run(): Unit")
+
     def test_empty_one_line_doc_keeps_following_declarations(self):
         out = summarize_tier2("/**/\nclass VerificationSuite {\n")
         self.assertEqual(out, "class VerificationSuite {")

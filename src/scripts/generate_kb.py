@@ -79,7 +79,7 @@ def summarize_tier2(content):
                 doc_depth += 1 if token == "/*" else -1
                 if not doc_depth:
                     break  # text after the close is code
-            if (opens_doc and doc_depth) or stripped.startswith("*/"):
+            if stripped.startswith("*/"):
                 continue
             if not doc_first_line_seen and stripped.startswith("*") and len(stripped) > 2:
                 kept.append("  // " + stripped.split("*/")[0].lstrip("* ").rstrip())
