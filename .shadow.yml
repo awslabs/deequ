@@ -16,9 +16,11 @@ bot:
 review:
   profile: maintainer
   depth: adaptive   # one Critic per candidate finding, up to 24
+  tools_read_pr: true      # the tools read the PR's version of the code, so new and changed files can be opened
+  knowledge_base: false    # PR reviews read the code itself; issue answers still use the knowledge base
 
 models:
-  investigator: us.anthropic.claude-sonnet-5-5
+  investigator: us.anthropic.claude-opus-5-5
   critic: us.anthropic.claude-opus-5-5
   reporter: us.anthropic.claude-haiku-5-5
   issue: us.anthropic.claude-sonnet-5-5
