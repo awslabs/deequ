@@ -371,6 +371,7 @@ object AnalysisRunner {
         }
 
       } catch {
+        case interrupted: InterruptedException => throw interrupted
         case error: Exception =>
           shareableAnalyzers.map { analyzer => analyzer -> analyzer.toFailureMetric(error) }
       }
@@ -428,6 +429,7 @@ object AnalysisRunner {
     try {
       analyzer.metricFromAggregationResult(aggregationResult, offset, aggregateWith, saveStatesTo)
     } catch {
+      case interrupted: InterruptedException => throw interrupted
       case error: Exception => analyzer.toFailureMetric(error)
     }
   }
@@ -444,6 +446,7 @@ object AnalysisRunner {
     try {
       analyzer.fromAggregationResult(aggregationResult, offset, fullColumn)
     } catch {
+      case interrupted: InterruptedException => throw interrupted
       case error: Exception => analyzer.toFailureMetric(error)
     }
   }
@@ -577,55 +580,59 @@ object AnalysisRunner {
       frequenciesAndNumRows.frequencies.persist(storageLevelOfGroupedDataForMultiplePasses)
     }
 
-    val shareableAnalyzers = shareable.map { _.asInstanceOf[ScanShareableFrequencyBasedAnalyzer] }
+    try {
+      val shareableAnalyzers = shareable.map { _.asInstanceOf[ScanShareableFrequencyBasedAnalyzer] }
 
-    val metricsByAnalyzer = if (shareableAnalyzers.nonEmpty) {
+      val metricsByAnalyzer = if (shareableAnalyzers.nonEmpty) {
 
-      try {
-        val aggregations = shareableAnalyzers.flatMap { _.aggregationFunctions(numRows) }
-        /* Compute offsets so that the analyzers can correctly pick their results from the row */
-        val offsets = shareableAnalyzers.scanLeft(0) { case (current, analyzer) =>
-          current + analyzer.aggregationFunctions(numRows).length
+        try {
+          val aggregations = shareableAnalyzers.flatMap { _.aggregationFunctions(numRows) }
+          /* Compute offsets so that the analyzers can correctly pick their results from the row */
+          val offsets = shareableAnalyzers.scanLeft(0) { case (current, analyzer) =>
+            current + analyzer.aggregationFunctions(numRows).length
+          }
+
+          /* Execute aggregation on grouped data */
+          val results = frequenciesAndNumRows.frequencies
+            .agg(aggregations.head, aggregations.tail: _*)
+            .collect()
+            .head
+
+          shareableAnalyzers.zip(offsets)
+            .map { case (analyzer, offset) =>
+              analyzer -> successOrFailureMetricFrom(analyzer, results, offset, frequenciesAndNumRows.fullColumn)
+            }
+        } catch {
+          case interrupted: InterruptedException => throw interrupted
+          case error: Exception =>
+            shareableAnalyzers
+              .map { analyzer => analyzer -> analyzer.toFailureMetric(error) }
         }
 
-        /* Execute aggregation on grouped data */
-        val results = frequenciesAndNumRows.frequencies
-          .agg(aggregations.head, aggregations.tail: _*)
-          .collect()
-          .head
-
-        shareableAnalyzers.zip(offsets)
-          .map { case (analyzer, offset) =>
-            analyzer -> successOrFailureMetricFrom(analyzer, results, offset, frequenciesAndNumRows.fullColumn)
-          }
-      } catch {
-        case error: Exception =>
-          shareableAnalyzers
-            .map { analyzer => analyzer -> analyzer.toFailureMetric(error) }
+      } else {
+        Map.empty
       }
 
-    } else {
-      Map.empty
+      /* Execute remaining analyzers on grouped data */
+      val otherMetrics = try {
+        others
+          .map { _.asInstanceOf[FrequencyBasedAnalyzer] }
+          .map { analyzer => analyzer ->
+            analyzer.computeMetricFrom(Option(frequenciesAndNumRows))
+          }
+      } catch {
+        case interrupted: InterruptedException => throw interrupted
+        case error: Exception =>
+          others.map { analyzer => analyzer -> analyzer.toFailureMetric(error) }
+      }
+
+      /* Potentially store states */
+      saveStatesTo.foreach { _.persist(analyzers.head, frequenciesAndNumRows) }
+
+      AnalyzerContext((metricsByAnalyzer ++ otherMetrics).toMap[Analyzer[_, Metric[_]], Metric[_]])
+    } finally {
+      frequenciesAndNumRows.frequencies.unpersist()
     }
-
-    /* Execute remaining analyzers on grouped data */
-    val otherMetrics = try {
-      others
-        .map { _.asInstanceOf[FrequencyBasedAnalyzer] }
-        .map { analyzer => analyzer ->
-          analyzer.computeMetricFrom(Option(frequenciesAndNumRows))
-        }
-    } catch {
-      case error: Exception =>
-        others.map { analyzer => analyzer -> analyzer.toFailureMetric(error) }
-    }
-
-    /* Potentially store states */
-    saveStatesTo.foreach { _.persist(analyzers.head, frequenciesAndNumRows) }
-
-    frequenciesAndNumRows.frequencies.unpersist()
-
-    AnalyzerContext((metricsByAnalyzer ++ otherMetrics).toMap[Analyzer[_, Metric[_]], Metric[_]])
   }
 
   /**

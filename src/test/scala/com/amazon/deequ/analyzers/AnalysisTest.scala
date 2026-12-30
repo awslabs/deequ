@@ -22,7 +22,7 @@ import com.amazon.deequ.metrics.{DoubleMetric, Entity}
 import com.amazon.deequ.utils.FixtureSupport
 import com.amazon.deequ.utils.AssertionUtils.TryUtils
 import org.apache.spark.sql.Column
-import org.apache.spark.sql.{DataFrame, Row}
+import org.apache.spark.sql.{DataFrame, Row, SparkSession}
 import org.scalatest.Inside.inside
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -107,6 +107,25 @@ class AnalysisTest extends AnyWordSpec with Matchers with SparkContextSpec with 
           ("Multicolumn", "ATT1,ATT2", "Uniqueness", 0.25))
           .toDF("entity", "instance", "name", "value")
         assertSameRows(successMetricsAsDataFrame, expected)
+      }
+
+    "follow the current spark.sql.caseSensitive setting" in
+      withSparkSession { sparkSession =>
+        import sparkSession.implicits._
+        try {
+          sparkSession.conf.set("spark.sql.caseSensitive", "true")
+          val mixedCase = Seq(("x", 1.0), ("y", 3.0)).toDF("a", "A")
+          Mean("A").calculate(mixedCase).value.get shouldBe 2.0
+
+          SparkSession.clearActiveSession()
+          Mean("A").calculate(mixedCase).value.get shouldBe 2.0
+          SparkSession.setActiveSession(sparkSession)
+
+          sparkSession.conf.set("spark.sql.caseSensitive", "false")
+          Completeness("ATT1").calculate(getDfFull(sparkSession)).value.get shouldBe 1.0
+        } finally {
+          sparkSession.conf.set("spark.sql.caseSensitive", "false")
+        }
       }
 
     "return basic statistics" in withSparkSession { sparkSession =>

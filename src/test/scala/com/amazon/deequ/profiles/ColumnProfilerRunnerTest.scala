@@ -32,6 +32,28 @@ class ColumnProfilerRunnerTest extends WordSpec with Matchers with SparkContextS
 
   "Column Profiler runner" should {
 
+    "serialize KLL profiles of columns with NaN and infinite values to JSON" in
+      withSparkSession { session =>
+        import session.implicits._
+        val df = Seq(1.0, 2.0, Double.NaN, Double.PositiveInfinity, Double.NegativeInfinity)
+          .toDF("value")
+        val profiles = ColumnProfilerRunner().onData(df).withKLLProfiling().run()
+
+        ColumnProfiles.toJson(profiles.profiles.values.toSeq) should include("NaN")
+      }
+
+    "release cached inputs when interrupted" in withSparkSession { session =>
+      val df = getDfWithNumericValues(session)
+      Thread.currentThread().interrupt()
+      try {
+        an[InterruptedException] should be thrownBy
+          ColumnProfilerRunner().onData(df).cacheInputs(true).run()
+      } finally {
+        Thread.interrupted()
+      }
+      session.sharedState.cacheManager.isEmpty shouldBe true
+    }
+
     "save and reuse existing results for column profile runs" in
       withMonitorableSparkSession { (sparkSession, sparkMonitor) =>
 
