@@ -207,6 +207,61 @@ class StateProviderTest extends AnyWordSpec
 
       assert(provider.load(histogramBinnedAnalyzer).isDefined)
     }
+
+    "return no state from the filesystem when none was persisted yet" in
+      withSparkSession { session =>
+
+      val provider = HdfsStateProvider(session, TempFileUtils.tempDir("noStatePersisted"))
+
+      assert(provider.load(Size()).isEmpty)
+      assert(provider.load(Completeness("att1")).isEmpty)
+      assert(provider.load(Mean("price")).isEmpty)
+      assert(provider.load(ApproxCountDistinct("att1")).isEmpty)
+      assert(provider.load(Uniqueness("att1")).isEmpty)
+      assert(provider.load(Histogram("count")).isEmpty)
+    }
+
+    "still reject unsupported analyzers when no state was persisted" in
+      withSparkSession { session =>
+
+      val provider = HdfsStateProvider(session, TempFileUtils.tempDir("unsupportedNoState"))
+
+      intercept[IllegalArgumentException] {
+        provider.load(ColumnCount())
+      }
+      intercept[IllegalArgumentException] {
+        provider.load(CustomSql("SELECT COUNT(*) FROM primary"))
+      }
+    }
+
+    "aggregate with an empty filesystem state provider on the first run" in
+      withSparkSession { session =>
+
+      val data = someData(session)
+      val analysis = Analysis()
+        .addAnalyzer(Size())
+        .addAnalyzer(Completeness("att1"))
+        .addAnalyzer(Mean("price"))
+        .addAnalyzer(Uniqueness("att1"))
+        .addAnalyzer(Entropy("att1"))
+
+      val previousStates = HdfsStateProvider(session, TempFileUtils.tempDir("previousStates"))
+      val nextStates = HdfsStateProvider(session, TempFileUtils.tempDir("nextStates"))
+
+      val aggregated = AnalysisRunner.run(
+        data = data,
+        analysis = analysis,
+        aggregateWith = Some(previousStates),
+        saveStatesWith = Some(nextStates))
+
+      val expected = AnalysisRunner.run(data = data, analysis = analysis)
+
+      assert(aggregated.metricMap.mapValues { _.value } == expected.metricMap.mapValues { _.value })
+      assert(nextStates.load(Size()).isDefined)
+      assert(nextStates.load(Completeness("att1")).isDefined)
+      assert(nextStates.load(Mean("price")).isDefined)
+      assert(nextStates.load(Uniqueness("att1")).isDefined)
+    }
   }
 
   def assertCorrectlyRestoresNumMatchesAndCount(persister: StatePersister,
